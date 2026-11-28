@@ -69,7 +69,7 @@ The one Routine the user is currently running. Once any Routine exists, exactly 
 _Avoid_: Active program, current workout, weekly assignment
 
 **Last-time**:
-The Sets of an Exercise from the most recent earlier Session that has any, across every Routine and Day. It is derived from history and not stored, and it follows the Exercise's identity through rename and Retire.
+The Sets of an Exercise from the most recent earlier Session that has any, across every Routine and Day. It is derived from history and not stored, and it follows the Exercise's identity through rename and Retire. On screen, the logger's card is headed "Last time", in plain words.
 _Avoid_: previous workout, PR, best (as last-time)
 
 **Snapshot**:
