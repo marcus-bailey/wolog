@@ -242,7 +242,40 @@ def test_a_day_line_of_a_retired_exercise_still_takes_sets(client: TestClient) -
     assert shape(started(client)) == [("Bench Press", ["135×5"])]
 
 
+def test_a_saved_line_of_an_exercise_retired_later_still_takes_sets(client: TestClient) -> None:
+    Routine(client, Push=["Bench Press"])
+    session = started(client)
+    ok(client.patch(f"/api/exercises/{session['lines'][0]['exercise']['id']}", json={"retired": True}))
+    lines = post_state(session)
+    lines[0]["sets"].append(a_set(3, "155"))
+    assert shape(ok(write(client, session, lines))) == [("Bench Press", ["135×5", "155×3"])]
+
+
+def test_a_past_session_follows_its_exercise_through_rename_and_retire(client: TestClient) -> None:
+    Routine(client, Push=["Bench Press"])
+    session = started(client, days_ago(3))
+    bench = session["lines"][0]["exercise"]["id"]
+    ok(client.patch(f"/api/exercises/{bench}", json={"name": "Flat Bench"}))
+    ok(client.patch(f"/api/exercises/{bench}", json={"retired": True}))
+    reopened = on(client, days_ago(3))
+    assert reopened is not None
+    assert reopened["lines"][0]["exercise"] == {"id": bench, "name": "Flat Bench", "retired": True}
+
+
 # The date
+
+
+def test_a_write_cannot_change_the_date_or_the_routine(client: TestClient) -> None:
+    ppl = Routine(client, Push=["Bench Press"])
+    other = Routine(client, "Upper Lower", Upper=["Rows"])
+    session = started(client, days_ago(2))
+    body = {"version": session["version"], "lines": post_state(session), "date": days_ago(1), "routine_id": other.id}
+    after = ok(client.put(f"/api/sessions/{session['id']}", json=body))
+    assert (after["date"], after["routine"]["id"]) == (days_ago(2), ppl.id)
+    assert on(client, days_ago(1)) is None
+    reopened = on(client, days_ago(2))
+    assert reopened is not None
+    assert (reopened["id"], reopened["routine"]["id"]) == (session["id"], ppl.id)
 
 
 def test_the_date_is_the_civil_date_given_with_no_timestamp(client: TestClient, engine: Engine) -> None:
