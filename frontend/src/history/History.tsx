@@ -6,8 +6,8 @@ import { getHistory, type HistoryRow } from './api';
 
 /**
  * History (spec §4.9, §5; HST-1, HST-2): one list of Sessions and Skips across all Routines, newest
- * first, by current names. A Session row shows its date, Routine and Day and opens the Session in the
- * logger; a Skip row shows its date, Routine and the skipped Day, and reads as a pass. Rest dates
+ * first, by current names. A Session row shows its date, Routine and Day and opens the Session,
+ * read-only (Edit there opens the logger); a Skip row shows its date, Routine and the skipped Day, and reads as a pass. Rest dates
  * have no row.
  */
 export function History() {
@@ -41,7 +41,7 @@ export function History() {
           {rows.map((r) =>
             r.kind === 'session' ? (
               <li key={`session-${r.id}`} className="history-row">
-                <Link to={`/?on=${r.date}`}>
+                <Link to={`/history/${r.date}`}>
                   <span className="history-date">{shownDate(r.date, today)}</span>
                   <span className="history-day">{r.day.name}</span>
                   <span className="quiet">{r.routine.name}</span>

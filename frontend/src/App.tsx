@@ -1,6 +1,7 @@
-import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes, useParams, useSearchParams } from 'react-router';
 import { ExerciseLibrary } from './exercises/ExerciseLibrary';
 import { History } from './history/History';
+import { SessionView } from './history/SessionView';
 import { Layout } from './Layout';
 import { RoutineDetail } from './routines/RoutineDetail';
 import { RoutineList } from './routines/RoutineList';
@@ -37,6 +38,12 @@ function TodayScreen() {
   return <Today key={valid ?? ''} on={valid} />;
 }
 
+/** A past Session from History, read-only; a date that isn't one goes back to the list. */
+function SessionScreen() {
+  const { date = '' } = useParams();
+  return isCivilDate(date) ? <SessionView key={date} /> : <Navigate to="/history" replace />;
+}
+
 /** The screens, inside the app's navigation. Tests render this in a MemoryRouter. */
 export function AppRoutes() {
   return (
@@ -45,6 +52,7 @@ export function AppRoutes() {
         <Route element={<Layout />}>
           <Route index element={<TodayScreen />} />
           <Route path="history" element={<History />} />
+          <Route path="history/:date" element={<SessionScreen />} />
           <Route path="routines" element={<RoutineList />} />
           <Route path="routines/:routineId" element={<RoutineDetail />} />
           <Route path="exercises" element={<ExerciseLibrary />} />

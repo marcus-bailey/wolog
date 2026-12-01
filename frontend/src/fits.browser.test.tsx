@@ -164,6 +164,36 @@ describe.each([320, 390])('at %ipx wide', (width) => {
     expectFits();
   });
 
+  it('a past Session, read-only, fits with long names and Notes wrapping', async () => {
+    fakeTodayApi(
+      [routine()],
+      [
+        {
+          id: 1,
+          date: '2026-01-01',
+          routine: { id: 1, name: LONG_ROUTINE },
+          day: { id: 100, name: LONG_DAY },
+          turn_id: 100,
+          version: 1,
+          lines: [
+            {
+              id: 2,
+              exercise: { id: 1, name: LONG_EXERCISE, retired: false },
+              target: { sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' },
+              sets: [
+                { id: 3, reps: 120, weight: '1225.5', warmup: true, note: null },
+                { id: 4, reps: 12, weight: '1225.5', warmup: false, note: `${LONG_EXERCISE}${LONG_DAY} felt heavy today` },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+    renderAt('/history/2026-01-01');
+    await screen.findByRole('heading', { level: 1, name: LONG_DAY });
+    expectFits();
+  });
+
   it('the drawer fits', async () => {
     fakeTodayApi([routine()]);
     renderAt('/');
