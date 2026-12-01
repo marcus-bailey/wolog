@@ -237,7 +237,12 @@ Sources: [Map weekdays to Days](https://github.com/marcus-bailey/wolog/issues/3)
 - One list of Sessions and Skips, newest first, across all Routines.
 - A Session row shows its date, Routine, and Day (current names).
 - A Skip row shows its date, Routine, and the skipped Day. It reads as a pass, not as a Session.
-- Tapping a Session opens it in the logger for editing.
+- Tapping a Session opens a read-only page of it (source: [History opens a read-only view of a Session](https://github.com/marcus-bailey/wolog/issues/52)):
+  - its date and how long ago, its Day and Routine (current names);
+  - each Line in order: the Exercise, its Target if any, and its Sets in order as Weight × Reps, Warmups marked, Notes in full under their Sets; a Line with no Sets says so;
+  - no edit controls. **Edit** opens the Session in the logger, and **← History** goes back to the list;
+  - a date with no Session (deleted meanwhile) says so, with the way back.
+- Skip rows open nothing.
 - Rest dates are not listed.
 
 ## 5. Screens
@@ -275,7 +280,7 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
 - Notes are collapsed to a dot per Set, and the header shows a count ("· 2 Notes"). Tapping the card expands all Notes under their Sets, and tapping again collapses them. Collapsed, the card stays the same size however many Notes there are.
 - Today's Sets show a Note as a dot too; the full Note is in the edit sheet.
 
-**History.** A separate screen, per §4.9.
+**History.** A separate screen, per §4.9, with a read-only page per Session at `/history/<date>`.
 
 **Routines.**
 
@@ -340,7 +345,7 @@ The actor is always the owner. Acceptance criteria are the referenced requiremen
 **History (HST)**
 
 - **HST-1** I can browse all Sessions and Skips, newest first. *Accept:* §4.9.
-- **HST-2** I can open any past Session and edit it.
+- **HST-2** I can open any past Session, read it without risk of changing it, and edit it from there. *Accept:* §4.9.
 
 **Operations (OPS)**
 
@@ -421,4 +426,5 @@ Each decision on the map and where it lands in this spec:
 | [How Wolog data is backed up and restored](https://github.com/marcus-bailey/wolog/issues/12) | §9 (superseded by the apps-server move) |
 | Move Wolog to the apps server (2026-11-26, following todo and groceries) | §1, §5, §6, §7, §8, §9, §10 |
 | [Targets: plan Sets, Reps and Weight on a Day Line](https://github.com/marcus-bailey/wolog/issues/50) | §3, §4.2, §4.3, §4.5, §4.8, §5, §6 |
+| [History opens a read-only view of a Session](https://github.com/marcus-bailey/wolog/issues/52) | §4.9, §5, §6 |
 | [Write the handoff spec](https://github.com/marcus-bailey/wolog/issues/9) | this document's shape |

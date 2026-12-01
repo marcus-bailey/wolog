@@ -74,10 +74,58 @@ it('with nothing logged, says so', async () => {
   expect(await screen.findByText('No Sessions or Skips yet.')).toBeInTheDocument();
 });
 
-it('tapping a Session opens it in the logger, where it can be edited', async () => {
-  const { sessions } = fakeTodayApi([ppl()], [session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' })]);
+async function openAndEdit() {
+  await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
+  await userEvent.click(await screen.findByRole('link', { name: 'Edit' }));
+}
+
+it('tapping a Session opens a read-only page of it, with no way to change it there', async () => {
+  const pull = session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' });
+  pull.lines = [
+    {
+      id: 11,
+      exercise: { id: 9, name: 'Rows', retired: false },
+      target: { sets: 3, reps_min: 8, reps_max: 10, weight: '95' },
+      sets: [
+        { id: 12, reps: 10, weight: '45', warmup: true, note: null },
+        { id: 13, reps: 8, weight: '95', warmup: false, note: 'grip slipped on the last rep' },
+      ],
+    },
+    { id: 14, exercise: { id: 8, name: 'Curls', retired: false }, sets: [] },
+  ] as typeof pull.lines;
+  const { fetch } = fakeTodayApi([ppl()], [pull]);
   renderHistory();
   await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
+
+  expect(await screen.findByRole('heading', { level: 1, name: 'Pull' })).toBeInTheDocument();
+  expect(screen.getByText(shownDate(daysAgo(3)))).toBeInTheDocument();
+  expect(screen.getByText('· 3 days ago')).toBeInTheDocument();
+  expect(screen.getByText('PPL')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Logger' })).not.toBeInTheDocument();
+
+  const lines = within(screen.getByRole('list', { name: 'Lines' }));
+  expect(lines.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Rows', 'Curls']);
+  expect(lines.getByText('Target 3 × 8–10 @ 95')).toBeInTheDocument();
+  const sets = within(lines.getByRole('list', { name: 'Sets of Rows' }));
+  expect(sets.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+    '45 × 10 Warmup',
+    '95 × 8grip slipped on the last rep',
+  ]);
+  expect(lines.getByText('No Sets')).toBeInTheDocument();
+
+  // Read-only: the only controls are the way back and Edit, and nothing is written.
+  expect(screen.queryAllByRole('button').filter((b) => !b.closest('.drawer, header'))).toEqual([]);
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET')).toEqual([]);
+
+  await userEvent.click(screen.getByRole('link', { name: '← History' }));
+  expect(await screen.findByRole('list', { name: 'Sessions and Skips' })).toBeInTheDocument();
+});
+
+it('Edit opens the Session in the logger, where it can be edited', async () => {
+  const { sessions } = fakeTodayApi([ppl()], [session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' })]);
+  renderHistory();
+  await openAndEdit();
 
   const logger = within(await screen.findByRole('region', { name: 'Logger' }));
   expect(logger.getByRole('heading', { name: 'Pull' })).toBeInTheDocument();
@@ -94,7 +142,7 @@ it('tapping a Session opens it in the logger, where it can be edited', async () 
 it('deleting a Session opened from History comes back to a fresh Today', async () => {
   fakeTodayApi([ppl()], [session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' })]);
   renderHistory();
-  await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
+  await openAndEdit();
   const logger = within(await screen.findByRole('region', { name: 'Logger' }));
   await userEvent.click(logger.getByRole('button', { name: 'Delete Session…' }));
   await userEvent.click(logger.getByRole('button', { name: 'Delete Session' }));
@@ -103,12 +151,25 @@ it('deleting a Session opened from History comes back to a fresh Today', async (
   expect(screen.getByRole('status')).toHaveTextContent('Session deleted.');
 });
 
-it('a Session gone since History loaded says so and shows today', async () => {
+it('a Session gone since History loaded says so, with the way back', async () => {
   const { sessions } = fakeTodayApi([ppl()], [session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' })]);
   renderHistory();
   const link = await screen.findByRole('link', { name: /Pull/ });
   sessions.splice(0); // deleted elsewhere
   await userEvent.click(link);
+
+  expect(await screen.findByText(`There is no Session on ${shownDate(daysAgo(3))}.`)).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: '← History' })).toBeInTheDocument();
+});
+
+it('a Session gone before Edit is tapped says so in the logger and shows today', async () => {
+  const { sessions } = fakeTodayApi([ppl()], [session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' })]);
+  renderHistory();
+  await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
+  const edit = await screen.findByRole('link', { name: 'Edit' });
+  sessions.splice(0); // deleted elsewhere
+  await userEvent.click(edit);
 
   expect(await screen.findByRole('region', { name: /^Up next/ })).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent(`There is no Session on ${shownDate(daysAgo(3))} any more.`);
@@ -123,3 +184,14 @@ it('a date that does not exist is ignored', async () => {
   );
   expect(await screen.findByRole('region', { name: /^Up next/ })).toBeInTheDocument();
 });
+
+it('a History link with a date that does not exist goes back to the list', async () => {
+  fakeTodayApi([ppl()]);
+  render(
+    <MemoryRouter initialEntries={['/history/2024-02-30']}>
+      <AppRoutes />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('list', { name: 'Sessions and Skips' })).toBeInTheDocument();
+});
+
