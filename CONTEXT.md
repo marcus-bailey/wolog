@@ -40,6 +40,10 @@ _Avoid_: Workout, log (as the name of the dated record), timestamp (as the date)
 An ordered appearance of an Exercise on a Day or on a Session. The same Exercise may appear as more than one Line. Sets belong to a Session Line.
 _Avoid_: slot (as the Exercise appearance), appearance, position, item
 
+**Target**:
+An optional plan on a Line for all its Sets: how many Sets, how many Reps (one number or a range), and optionally what Weight. A Day Line's Target is copied onto the Session Line with the Snapshot. A Target is a plan, not a record; nothing checks Sets against it.
+_Avoid_: goal, prescription, plan (as the name of the field), rep range (as the whole Target)
+
 **Set**:
 One recorded effort on a Session Line, with Reps, Weight, a mark of Warmup or Working, and an optional Note.
 _Avoid_: Effort, bout
@@ -73,5 +77,5 @@ The Sets of an Exercise from the most recent earlier Session that has any, acros
 _Avoid_: previous workout, PR, best (as last-time)
 
 **Snapshot**:
-The copy of a Day's Lines taken when the first Set of a Session is saved. After that the Session has one list of Lines; later Day edits do not change it. Snapshot is that copy-on-create, not a second stored planned list.
+The copy of a Day's Lines, with their Targets, taken when the first Set of a Session is saved. After that the Session has one list of Lines; later Day edits do not change it. Snapshot is that copy-on-create, not a second stored planned list.
 _Avoid_: Template, live link

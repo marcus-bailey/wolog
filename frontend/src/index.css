@@ -309,9 +309,43 @@ button.day-toggle[aria-expanded='true']::before {
   gap: 0.25rem;
   border-bottom: 1px solid var(--line);
 }
+.line {
+  flex-wrap: wrap;
+}
 .line .name {
   flex: 1;
   min-width: 0;
+}
+.line-main {
+  flex: 1;
+  min-width: 0;
+}
+/* The Line's Target, under its name: tap to set or change it. */
+button.target-link {
+  display: block;
+  min-height: 40px;
+  padding: 0;
+  font-weight: 400;
+  color: var(--accent);
+  background: transparent;
+  text-align: left;
+}
+.target-form {
+  flex-basis: 100%;
+  padding-bottom: 0.75rem;
+}
+.target-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.target-fields input {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.day-body .target-fields label {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
 }
 button.icon {
   min-width: 48px;
@@ -459,6 +493,10 @@ button.chip[aria-current='true'] {
 h3.exercise-name {
   margin: 0.75rem 0 0.25rem;
   font-size: 1.375rem;
+}
+p.target {
+  margin: 0 0 0.5rem;
+  font-variant-numeric: tabular-nums;
 }
 .sets {
   flex-wrap: wrap;

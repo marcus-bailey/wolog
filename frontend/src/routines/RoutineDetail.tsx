@@ -5,6 +5,7 @@ import { listExercises, type Exercise } from '../exercises/api';
 import {
   addLine,
   addTurn,
+  clearTarget,
   createDay,
   destroyDay,
   destroyRoutine,
@@ -18,11 +19,14 @@ import {
   renameDay,
   reorderLines,
   reorderTurns,
+  setTarget,
   type Day,
+  type Line,
   type Routine,
   type RoutineDetail as Detail,
 } from './api';
 import { useRoutines } from './RoutinesContext';
+import { formatTarget } from '../targets';
 
 /**
  * Routine detail (spec §5): Duplicate and Destroy for the Routine, the rotation as numbered Turns
@@ -434,6 +438,8 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
   /** Where the last copy into another Routine went. */
   const [copied, setCopied] = useState<{ routine: Routine; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The Line whose Target is being edited. */
+  const [targeting, setTargeting] = useState<number | null>(null);
 
   async function act(action: () => Promise<void>) {
     setBusy(true);
@@ -520,10 +526,22 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                 const label = `${line.exercise.name} (Line ${i + 1})`;
                 return (
                   <li key={line.id} className="line">
-                    <span className="name">
-                      {line.exercise.name}
-                      {line.exercise.retired && <span className="quiet"> · Retired</span>}
-                    </span>
+                    <div className="line-main">
+                      <span className="name">
+                        {line.exercise.name}
+                        {line.exercise.retired && <span className="quiet"> · Retired</span>}
+                      </span>
+                      <button
+                        type="button"
+                        className="target-link"
+                        aria-label={`${line.target ? 'Change' : 'Set'} the Target of ${label}`}
+                        aria-expanded={targeting === line.id}
+                        disabled={busy}
+                        onClick={() => setTargeting(targeting === line.id ? null : line.id)}
+                      >
+                        {line.target ? `Target ${formatTarget(line.target)}` : 'Set a Target'}
+                      </button>
+                    </div>
                     <button
                       type="button"
                       className="icon"
@@ -551,6 +569,26 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                     >
                       ✕
                     </button>
+                    {targeting === line.id && (
+                      <TargetForm
+                        line={line}
+                        label={label}
+                        busy={busy}
+                        onSave={(target) =>
+                          void act(async () => {
+                            onChanged(await setTarget(day.id, line.id, target));
+                            setTargeting(null);
+                          })
+                        }
+                        onClear={() =>
+                          void act(async () => {
+                            onChanged(await clearTarget(day.id, line.id));
+                            setTargeting(null);
+                          })
+                        }
+                        onCancel={() => setTargeting(null)}
+                      />
+                    )}
                   </li>
                 );
               })}
@@ -757,6 +795,85 @@ function DuplicateDay({ day, routine, busy, onDuplicate, onCancel }: DuplicateDa
         <button type="submit" disabled={busy}>
           Duplicate
         </button>
+        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+interface TargetFormProps {
+  line: Line;
+  label: string;
+  busy: boolean;
+  onSave: (target: { sets: number | null; reps_min: number; reps_max: number; weight: string | null }) => void;
+  onClear: () => void;
+  onCancel: () => void;
+}
+
+/** A whole number typed in a field, or null when blank; NaN when it isn't one, which the API refuses. */
+function wholeOrNull(typed: string): number | null {
+  const t = typed.trim();
+  return t === '' ? null : /^\d+$/.test(t) ? Number(t) : NaN;
+}
+
+/**
+ * Edits a Line's Target: Sets (optional), Reps as one number or a range, Weight (optional). The API
+ * checks the values, and its refusal names the field.
+ */
+function TargetForm({ line, label, busy, onSave, onClear, onCancel }: TargetFormProps) {
+  const id = useId();
+  const t = line.target;
+  const [sets, setSets] = useState(t?.sets?.toString() ?? '');
+  const [repsMin, setRepsMin] = useState(t ? String(t.reps_min) : '');
+  const [repsMax, setRepsMax] = useState(t && t.reps_max !== t.reps_min ? String(t.reps_max) : '');
+  const [weight, setWeight] = useState(t?.weight ?? '');
+  const [missing, setMissing] = useState(false);
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const min = wholeOrNull(repsMin);
+    setMissing(min === null);
+    if (min === null) return;
+    onSave({ sets: wholeOrNull(sets), reps_min: min, reps_max: wholeOrNull(repsMax) ?? min, weight: weight.trim() || null });
+  };
+
+  const field = (key: string, text: string, value: string, set: (v: string) => void, mode: 'numeric' | 'decimal') => (
+    <div>
+      <label htmlFor={`${id}-${key}`}>{text}</label>
+      <input
+        id={`${id}-${key}`}
+        inputMode={mode}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+        autoComplete="off"
+      />
+    </div>
+  );
+
+  return (
+    <form className="target-form" aria-label={`Target of ${label}`} onSubmit={onSubmit}>
+      <div className="target-fields">
+        {field('sets', 'Sets', sets, setSets, 'numeric')}
+        {field('min', 'Reps', repsMin, setRepsMin, 'numeric')}
+        {field('max', 'to', repsMax, setRepsMax, 'numeric')}
+        {field('weight', 'Weight', weight, setWeight, 'decimal')}
+      </div>
+      {missing && (
+        <p className="refusal" role="alert">
+          A Target needs Reps.
+        </p>
+      )}
+      <div className="row actions">
+        <button type="submit" disabled={busy}>
+          Save Target
+        </button>
+        {t && (
+          <button type="button" className="secondary danger" disabled={busy} onClick={onClear}>
+            Clear Target
+          </button>
+        )}
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
           Cancel
         </button>

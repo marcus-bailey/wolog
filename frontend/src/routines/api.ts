@@ -1,5 +1,6 @@
 import { request } from '../api';
 import { isExercise, type Exercise } from '../exercises/api';
+import { targetOf, type Target } from '../targets';
 
 export interface Routine {
   id: number;
@@ -44,6 +45,8 @@ export async function engageRoutine(id: number): Promise<Routine> {
 export interface Line {
   id: number;
   exercise: Exercise;
+  /** The plan for this Line, or null. */
+  target: Target | null;
 }
 
 export interface Day {
@@ -66,17 +69,22 @@ export interface RoutineDetail extends Routine {
   next_turn_id: number | null;
 }
 
-function isLine(value: unknown): value is Line {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
-  return typeof v.id === 'number' && isExercise(v.exercise);
+function expectLine(value: unknown): Line {
+  if (typeof value === 'object' && value !== null) {
+    const v = value as Record<string, unknown>;
+    const target = targetOf(v.target);
+    if (typeof v.id === 'number' && isExercise(v.exercise) && target !== false) {
+      return { id: v.id, exercise: v.exercise, target };
+    }
+  }
+  throw new Error('Unexpected answer from the API.');
 }
 
 export function expectDay(value: unknown): Day {
   if (typeof value === 'object' && value !== null) {
     const v = value as Record<string, unknown>;
-    if (typeof v.id === 'number' && typeof v.name === 'string' && Array.isArray(v.lines) && v.lines.every(isLine)) {
-      return { id: v.id, name: v.name, lines: v.lines };
+    if (typeof v.id === 'number' && typeof v.name === 'string' && Array.isArray(v.lines)) {
+      return { id: v.id, name: v.name, lines: v.lines.map(expectLine) };
     }
   }
   throw new Error('Unexpected answer from the API.');
@@ -136,6 +144,22 @@ export async function reorderLines(dayId: number, lineIds: number[]): Promise<Da
 
 export async function removeLine(dayId: number, lineId: number): Promise<Day> {
   return expectDay(await request('DELETE', `days/${dayId}/lines/${lineId}`));
+}
+
+/**
+ * Sets or changes the Line's Target. A blank Weight means none. Refused naming the field:
+ * `sets_invalid`, `reps_invalid`, `weight_invalid`.
+ */
+export async function setTarget(
+  dayId: number,
+  lineId: number,
+  target: { sets: number | null; reps_min: number; reps_max: number; weight: string | null },
+): Promise<Day> {
+  return expectDay(await request('PUT', `days/${dayId}/lines/${lineId}/target`, target));
+}
+
+export async function clearTarget(dayId: number, lineId: number): Promise<Day> {
+  return expectDay(await request('DELETE', `days/${dayId}/lines/${lineId}/target`));
 }
 
 /** Adds a Turn for the Day at the end of the rotation. A Day may have several. */

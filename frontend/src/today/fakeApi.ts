@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { Target } from '../targets';
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -13,6 +14,8 @@ export interface FakeRoutine {
   skips: { id: number; date: string; turn: number }[];
   /** Each Day's Lines, as Exercise names, by Day name. */
   lines?: Record<string, string[]>;
+  /** Each Day's Lines' Targets, by Day name, in the order of its Lines; missing means none. */
+  targets?: Record<string, (Target | null)[]>;
   /** Days of the Routine with no Turn; their ids are 100 × Routine id + 50 + index. */
   offRotation?: string[];
 }
@@ -32,7 +35,12 @@ interface FakeSession {
   day: { id: number; name: string };
   turn_id: number | null;
   version: number;
-  lines: { id: number; exercise: { id: number; name: string; retired: boolean }; sets: FakeSet[] }[];
+  lines: {
+    id: number;
+    exercise: { id: number; name: string; retired: boolean };
+    target?: Target | null;
+    sets: FakeSet[];
+  }[];
 }
 
 /**
@@ -64,7 +72,11 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
   };
   const linesOf = (dayId: number) => {
     const { routine, day } = dayById(dayId);
-    return (routine.lines?.[day.name] ?? []).map((name, j) => ({ id: dayId * 10 + j, exercise: exercise(name) }));
+    return (routine.lines?.[day.name] ?? []).map((name, j) => ({
+      id: dayId * 10 + j,
+      exercise: exercise(name),
+      target: routine.targets?.[day.name]?.[j] ?? null,
+    }));
   };
   const dayLines = (r: FakeRoutine, i: number) => linesOf(turnId(r, i));
 
@@ -218,11 +230,15 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
         day: { id: turnId(r, index), name: r.turns[index]! },
         turn_id: turnId(r, index),
         version: 1,
-        lines: given.map((l) => ({
-          id: nextId++,
-          exercise: l.name !== undefined ? exercise(l.name) : lines.find((dl) => dl.id === l.day_line_id)!.exercise,
-          sets: withIds(l.sets),
-        })),
+        lines: given.map((l) => {
+          const from = lines.find((dl) => dl.id === l.day_line_id);
+          return {
+            id: nextId++,
+            exercise: l.name !== undefined ? exercise(l.name) : from!.exercise,
+            target: from?.target ?? null,
+            sets: withIds(l.sets),
+          };
+        }),
       };
       r.skips = r.skips.filter((s) => s.date !== session.date);
       sessions.push(session);

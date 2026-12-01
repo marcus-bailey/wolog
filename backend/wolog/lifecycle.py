@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.orm import Session
 
+from wolog import targets
 from wolog.days import (
     Day,
     DayLine,
@@ -44,7 +45,7 @@ class DayCopyIn(BaseModel):
 
 
 def _copy_day(db: Session, source: Day, routine_id: int, name: str) -> Day:
-    """A new Day in the Routine with new Lines on the same Exercises, in order. No Turn.
+    """A new Day in the Routine with new Lines on the same Exercises and Targets, in order. No Turn.
 
     A Line of a Retired Exercise is copied too: the copy has the same Exercises (spec §4.3), and such
     a Line stays on its Day. Only a Line added by name can't pick a Retired Exercise."""
@@ -52,7 +53,10 @@ def _copy_day(db: Session, source: Day, routine_id: int, name: str) -> Day:
     db.add(copy)
     db.flush()
     lines = db.scalars(select(DayLine).where(DayLine.day_id == source.id).order_by(DayLine.position))
-    db.add_all(DayLine(day_id=copy.id, exercise_id=line.exercise_id, position=i) for i, line in enumerate(lines))
+    for i, line in enumerate(lines):
+        new = DayLine(day_id=copy.id, exercise_id=line.exercise_id, position=i)
+        targets.copy(line, new)
+        db.add(new)
     db.flush()
     return copy
 

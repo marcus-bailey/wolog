@@ -25,6 +25,7 @@ const routine = (): FakeRoutine => ({
   turns: [LONG_DAY, 'Push'],
   skips: [],
   lines: { [LONG_DAY]: [LONG_EXERCISE, 'Rows', 'Face Pulls', 'Hammer Curls'], Push: ['Bench Press'] },
+  targets: { [LONG_DAY]: [{ sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' }] },
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -123,11 +124,15 @@ describe.each([320, 390])('at %ipx wide', (width) => {
     expectFits();
   });
 
-  it('Routine detail fits, with a Day open', async () => {
+  it('Routine detail fits, with a Day open and a Target being edited', async () => {
     fakeTodayApi([routine()]);
     renderAt('/routines/1');
     await userEvent.click(await screen.findByRole('button', { name: new RegExp(LONG_DAY), expanded: false }));
     await screen.findByText(LONG_EXERCISE);
+    expectFits();
+
+    await userEvent.click(screen.getByRole('button', { name: `Change the Target of ${LONG_EXERCISE} (Line 1)` }));
+    await screen.findByRole('form', { name: `Target of ${LONG_EXERCISE} (Line 1)` });
     expectFits();
   });
 
