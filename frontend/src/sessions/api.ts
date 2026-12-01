@@ -1,6 +1,7 @@
 import { request } from '../api';
 import { localToday } from '../dates';
 import { isExercise, type Exercise } from '../exercises/api';
+import { targetOf, type Target } from '../targets';
 
 /** A Set as the screen has it: `id` names a saved Set; a new one has none. Weight is lb, as typed. */
 export interface SetValues {
@@ -18,6 +19,8 @@ export interface SavedSet extends SetValues {
 export interface SessionLine {
   id: number;
   exercise: Exercise;
+  /** The Day Line's Target as it stood at the Snapshot; null for none, and on extra Lines. */
+  target: Target | null;
   sets: SavedSet[];
 }
 
@@ -61,8 +64,12 @@ function isSet(v: unknown): v is SavedSet {
   );
 }
 
-function isLine(v: unknown): v is SessionLine {
-  return isObject(v) && typeof v.id === 'number' && isExercise(v.exercise) && Array.isArray(v.sets) && v.sets.every(isSet);
+function expectLine(v: unknown): SessionLine {
+  if (isObject(v) && typeof v.id === 'number' && isExercise(v.exercise) && Array.isArray(v.sets) && v.sets.every(isSet)) {
+    const target = targetOf(v.target);
+    if (target !== false) return { id: v.id, exercise: v.exercise, target, sets: v.sets };
+  }
+  throw new Error('Unexpected answer from the API.');
 }
 
 function expectSession(v: unknown): Session {
@@ -74,8 +81,7 @@ function expectSession(v: unknown): Session {
     isNamed(v.day) &&
     (v.turn_id === null || typeof v.turn_id === 'number') &&
     typeof v.version === 'number' &&
-    Array.isArray(v.lines) &&
-    v.lines.every(isLine)
+    Array.isArray(v.lines)
   ) {
     return {
       id: v.id,
@@ -84,7 +90,7 @@ function expectSession(v: unknown): Session {
       day: { id: v.day.id, name: v.day.name },
       turn_id: v.turn_id,
       version: v.version,
-      lines: v.lines,
+      lines: v.lines.map(expectLine),
     };
   }
   throw new Error('Unexpected answer from the API.');

@@ -51,10 +51,11 @@ Skip ──> Routine, Day, Turn?
 | **Exercise** | name, retired | Name is unique after normalisation (§4.1). Identity is stable through rename and Retire. |
 | **Routine** | name, engaged | Name is unique after normalisation. Once any Routine exists, exactly one is engaged. |
 | **Day** | Routine, name, ordered Day Lines | Belongs to one Routine forever. Name is unique within its Routine. |
-| **Day Line** | Day, Exercise, position | The same Exercise may appear on more than one Line. |
+| **Day Line** | Day, Exercise, position, Target (optional) | The same Exercise may appear on more than one Line. |
 | **Turn** | Routine, Day, position | Names a Day of the same Routine. Identity survives reordering. A Day may have several Turns. |
 | **Session** | date, Routine, Day, Turn (nullable), ordered Session Lines | At most one per civil date across all Routines. Has at least one Set. Date and Routine never change. Day must belong to the Routine. |
-| **Session Line** | Session, Exercise, position, ordered Sets | Own copy, not linked to the Day after the Snapshot. |
+| **Session Line** | Session, Exercise, position, Target (optional), ordered Sets | Own copy, not linked to the Day after the Snapshot. A Line copied from the Day carries that Day Line's Target as it stood then. |
+| **Target** | Sets (optional), Reps min and max, Weight (optional) | Reps make the Target: whole numbers ≥ 1, min ≤ max (equal for one number). Sets is a whole number ≥ 1. Weight is lb as typed, ≥ 0, like a Set's. |
 | **Set** | Reps, Weight, Warmup flag, Note | Reps is a positive integer. Weight is a non-negative decimal in lb. Warmup defaults to false (Working). Note is optional free text. |
 | **Skip** | date, Routine, Day, Turn (nullable), order within date | Belongs to the Routine that was engaged when it was made. No Session on that Routine on that date. |
 
@@ -89,7 +90,7 @@ Sources: [How Days and Routines are authored](https://github.com/marcus-bailey/w
 - Create a Routine with a name only. It starts with no Days and an empty rotation. There is no wizard.
 - The first Routine created is engaged automatically. Later ones are not.
 - Rename is a label change. Names are unique.
-- **Duplicate** a Routine under a new unique name. This copies every Day with its Lines, and the Turns in order. It copies no Sessions or Skips, does not engage the copy, and keeps no link to the original.
+- **Duplicate** a Routine under a new unique name. This copies every Day with its Lines and their Targets, and the Turns in order. It copies no Sessions or Skips, does not engage the copy, and keeps no link to the original.
 - **Destroy** a Routine:
   - Refused while any Session or Skip pins the Routine or one of its Days. Sessions and Skips are never cascaded.
   - Refused for the Engaged Routine while any other Routine exists. Switch first.
@@ -101,8 +102,9 @@ Source: [How Days and Routines are authored](https://github.com/marcus-bailey/wo
 
 - Create a Day inside a Routine with a name unique within that Routine. A new Day gets one Turn at the end of the rotation.
 - Rename is a label change. History shows the current name.
-- A Day cannot move to another Routine. **Duplicate** it into the same Routine or another one instead. The copy gets new Lines with the same Exercises in the same order, needs a unique name, gets one Turn at the end of the target rotation, and keeps no link back.
+- A Day cannot move to another Routine. **Duplicate** it into the same Routine or another one instead. The copy gets new Lines with the same Exercises and Targets in the same order, needs a unique name, gets one Turn at the end of the target rotation, and keeps no link back.
 - A Day's Lines are always editable, even after Sessions have Snapshotted the Day: add, attach, create, reorder, remove, and duplicate Exercises. A Line of a Retired Exercise stays. A new Line cannot pick a Retired Exercise.
+- **Target** (source: [Targets](https://github.com/marcus-bailey/wolog/issues/50)): each Day Line may have one Target for all its Sets: optional Sets, Reps as one number or a range, and optional Weight. Shown as `3 × 8–10 @ 135`, `8–10 @ 135`, `3 × 8`, or `8`. It can be set, changed, and cleared at any time; Sessions already logged keep the Target they were copied with. A refused value names the field. There are no per-Set Targets, no hit-or-miss marks, and no progression rules.
 - **Rotation:**
   - The rotation is an ordered list of Turns, and a Day may have several (A, B, A, C).
   - A Day is on the rotation while it has at least one Turn.
@@ -160,7 +162,7 @@ Source: [What can change on a Session](https://github.com/marcus-bailey/wolog/is
   - **Routine:** the Engaged Routine at save. If the Engaged Routine changed since the logger opened, the save is refused and the logger reloads on the new Routine's suggestion. Only unsaved screen input is lost.
   - **Day and Turn:** a Day currently on the rotation, pinned per §4.4. An empty Day (no Lines) is still a valid Day.
 - **One Session per date**, across all Routines. Opening a date that has a Session opens that Session. A second Routine cannot start on that date.
-- **Snapshot:** on creation, the chosen Day's Lines are copied into new Session Lines. Then the screen's omissions, reorders, and extra Lines are applied, then the Sets. After that the Session has one list of Lines. Later Day edits never change it, and Session edits never write to the Day.
+- **Snapshot:** on creation, the chosen Day's Lines are copied into new Session Lines, each with its Target. Then the screen's omissions, reorders, and extra Lines are applied, then the Sets. After that the Session has one list of Lines. Later Day edits never change it, and Session edits never write to the Day.
 - **Always editable**, including after an Engaged Routine switch:
   - **Lines:**
     - Add or attach an Exercise as a new Line (same rules as §4.1; duplicates allowed; Retired refused). New Lines append.
@@ -222,6 +224,7 @@ Source: [What last-time shows while logging](https://github.com/marcus-bailey/wo
 - **Nothing earlier:** a quiet "No earlier Sets", with no placeholder numbers.
 - **Prefill** of a new Set's inputs, which are not saved until Save:
   - If this Line already has Sets, copy Reps and Weight from the Line's previous Set.
+  - Otherwise, if the Line has a Target, Reps are its minimum, and Weight is its Weight or, without one, Last-time's as below.
   - Otherwise copy them from Last-time's first Working Set, or its first Set if it has no Working Set.
   - Otherwise leave the inputs empty.
   - The mark always resets to Working and the Note to blank.
@@ -258,6 +261,7 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
 - A chip strip across the top, one chip per Line with its Set count, plus **+ Line**.
 - Then, for the current Line:
   - the Exercise name
+  - the Line's Target, if any, with how many Working Sets are saved against its Sets count (`· 1 of 3 Working Sets`)
   - the **Last-time card**
   - today's Sets as chips, with Warmups tinted; tapping a chip opens an edit sheet with Delete
   - large **Weight** (−5 / +5) and **Reps** (−1 / +1) steppers, with directly editable values and prefill per §4.8
@@ -279,7 +283,7 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
 - **Routine detail:**
   - **Rotation:** numbered Turns with ↑ / ↓ / ✕, the next Turn marked, and "Add a Turn for…" a Day.
   - **Days**, each expandable:
-    - its Lines with ↑ / ↓ / ✕, plus add or create an Exercise by name
+    - its Lines with ↑ / ↓ / ✕, each with its Target (or Set a Target) to tap and edit, plus add or create an Exercise by name
     - Drop from rotation or Put back
     - Duplicate to… a Routine
     - Destroy (refusals explain why and offer Drop)
@@ -312,6 +316,7 @@ The actor is always the owner. Acceptance criteria are the referenced requiremen
 - **DAY-2** I can add, create, reorder, and remove Lines on a Day at any time. *Accept:* past Sessions are unchanged.
 - **DAY-3** I can shape the rotation: add Turns (repeats allowed), reorder, remove, drop a Day, and put it back. *Accept:* §4.3. Additions go to the end.
 - **DAY-4** I can duplicate a Day into this or another Routine.
+- **DAY-5** I can set, change, and clear a Target on a Day's Line. *Accept:* §4.3 Target. Past Sessions keep their copy; the logger shows it and prefills from it (§4.8).
 
 **Today (TDY)**
 
@@ -415,4 +420,5 @@ Each decision on the map and where it lands in this spec:
 | [Prototype the logger and editor screens](https://github.com/marcus-bailey/wolog/issues/11) | §4.4, §4.9, §5 |
 | [How Wolog data is backed up and restored](https://github.com/marcus-bailey/wolog/issues/12) | §9 (superseded by the apps-server move) |
 | Move Wolog to the apps server (2026-11-26, following todo and groceries) | §1, §5, §6, §7, §8, §9, §10 |
+| [Targets: plan Sets, Reps and Weight on a Day Line](https://github.com/marcus-bailey/wolog/issues/50) | §3, §4.2, §4.3, §4.5, §4.8, §5, §6 |
 | [Write the handoff spec](https://github.com/marcus-bailey/wolog/issues/9) | this document's shape |

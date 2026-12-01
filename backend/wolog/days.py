@@ -23,12 +23,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from wolog import exercises, names
+from wolog import exercises, names, targets
 from wolog.db import MAX_ID, Base, get_session
 from wolog.exercises import Exercise, ExerciseOut
 from wolog.pins import cursor, next_index
 from wolog.refusals import Refusal, documented
 from wolog.routines import Routine, RoutineOut
+from wolog.targets import TargetColumns, TargetIn, TargetOut
 
 
 class Day(Base):
@@ -44,7 +45,7 @@ class Day(Base):
     name: Mapped[str]
 
 
-class DayLine(Base):
+class DayLine(TargetColumns, Base):
     __tablename__ = "day_line"
     __table_args__ = (
         CheckConstraint("position >= 0", name="day_line_position_not_negative"),
@@ -97,6 +98,7 @@ class LineOrder(BaseModel):
 class LineOut(BaseModel):
     id: int
     exercise: ExerciseOut
+    target: TargetOut | None
 
 
 class DayOut(BaseModel):
@@ -131,7 +133,9 @@ def _day_out(db: Session, day: Day) -> DayOut:
         .order_by(DayLine.position)
     )
     return DayOut(
-        id=day.id, name=day.name, lines=[LineOut(id=line.id, exercise=exercises.exercise_out(e)) for line, e in rows]
+        id=day.id,
+        name=day.name,
+        lines=[LineOut(id=line.id, exercise=exercises.exercise_out(e), target=targets.out(line)) for line, e in rows],
     )
 
 
@@ -279,5 +283,30 @@ def remove_line(day_id: int, line_id: int, db: DbSession) -> DayOut:
         raise Refusal(status.HTTP_404_NOT_FOUND, "not_found", "That Line is no longer on the Day.")
     db.execute(delete(DayLine).where(DayLine.id == line_id))
     renumber([line for line in lines if line.id != line_id])
+    db.flush()
+    return _day_out(db, day)
+
+
+def _line_of(db: Session, day: Day, line_id: int) -> DayLine:
+    line = db.get(DayLine, line_id) if 1 <= line_id <= MAX_ID else None
+    if line is None or line.day_id != day.id:
+        raise Refusal(status.HTTP_404_NOT_FOUND, "not_found", "That Line is no longer on the Day.")
+    return line
+
+
+@router.put("/api/days/{day_id}/lines/{line_id}/target", responses=documented(404, 422))
+def set_target(day_id: int, line_id: int, body: TargetIn, db: DbSession) -> DayOut:
+    """Set or change the Line's Target. Sessions already logged keep the Target they were copied with."""
+    day = _get_day(db, day_id)
+    targets.write(_line_of(db, day, line_id), body)
+    db.flush()
+    return _day_out(db, day)
+
+
+@router.delete("/api/days/{day_id}/lines/{line_id}/target", responses=documented(404, 422))
+def clear_target(day_id: int, line_id: int, db: DbSession) -> DayOut:
+    """Clear the Line's Target."""
+    day = _get_day(db, day_id)
+    targets.write(_line_of(db, day, line_id), None)
     db.flush()
     return _day_out(db, day)

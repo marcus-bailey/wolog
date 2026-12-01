@@ -4,6 +4,7 @@ import { ago, shownDate } from '../dates';
 import { listExercises, type Exercise } from '../exercises/api';
 import { getRoutine, type Day } from '../routines/api';
 import { getLastTime, type LastTime, type SavedSet, type Session, type SetValues } from '../sessions/api';
+import { formatTarget, type Target } from '../targets';
 import type { Suggestion } from './api';
 
 /** A Line on the screen before the first Set: a copy of one of the Day's Lines, or one typed by name. */
@@ -48,24 +49,35 @@ interface ScreenLine {
   name: string;
   /** Its Exercise, by id; or by the name typed, for a Line added before the first Set. */
   exercise: { id: number } | { name: string };
+  /** The plan for the Line: its Day Line's, before the first Set; the Session Line's copy after. */
+  target: Target | null;
   sets: SavedSet[];
 }
 
 const normalised = (name: string) => name.trim().replace(/\s+/g, ' ');
 
 function screenLines(logging: Logging): ScreenLine[] {
-  return logging.kind === 'draft'
-    ? logging.lines.map((l) =>
-        'name' in l
-          ? { key: l.key, name: normalised(l.name), exercise: { name: normalised(l.name) }, sets: [] }
-          : { key: l.key, name: l.exercise.name, exercise: { id: l.exercise.id }, sets: [] },
-      )
-    : logging.session.lines.map((l) => ({
-        key: `s${l.id}`,
-        name: l.exercise.name,
-        exercise: { id: l.exercise.id },
-        sets: l.sets,
-      }));
+  if (logging.kind === 'draft') {
+    const targets = new Map(logging.day.lines.map((l) => [l.id, l.target]));
+    return logging.lines.map((l) =>
+      'name' in l
+        ? { key: l.key, name: normalised(l.name), exercise: { name: normalised(l.name) }, target: null, sets: [] }
+        : {
+            key: l.key,
+            name: l.exercise.name,
+            exercise: { id: l.exercise.id },
+            target: targets.get(l.dayLineId) ?? null,
+            sets: [],
+          },
+    );
+  }
+  return logging.session.lines.map((l) => ({
+    key: `s${l.id}`,
+    name: l.exercise.name,
+    exercise: { id: l.exercise.id },
+    target: l.target,
+    sets: l.sets,
+  }));
 }
 
 /**
@@ -82,14 +94,33 @@ function exerciseOfKey(key: string): { id: number } | { name: string } {
 }
 
 /**
- * Prefill of a new Set (spec §4.8): Weight and Reps of the Line's previous Set; else of Last-time's
- * first Working Set (or first Set); else empty. The mark and Note are never prefilled.
+ * Prefill of a new Set (spec §4.8): Weight and Reps of the Line's previous Set. Else, with a Target,
+ * its fewest Reps, and its Weight or else Last-time's. Else Last-time's first Working Set (or first
+ * Set); else empty. The mark and Note are never prefilled.
  */
 function prefillOf(line: ScreenLine | undefined, last: LastTime | undefined): { weight: string; reps: string } {
   const previous = line?.sets.at(-1);
   if (previous) return { weight: previous.weight, reps: String(previous.reps) };
+  const target = line?.target;
+  if (target) return { weight: target.weight ?? last?.prefill?.weight ?? '', reps: String(target.reps_min) };
   if (last?.prefill) return { weight: last.prefill.weight, reps: String(last.prefill.reps) };
   return { weight: '', reps: '' };
+}
+
+/** The Line's Target, with how many Working Sets are saved against its Sets when it has a count. */
+function TargetLine({ target, sets }: { target: Target; sets: SavedSet[] }) {
+  const working = sets.filter((s) => !s.warmup).length;
+  return (
+    <p className="target">
+      Target {formatTarget(target)}
+      {target.sets !== null && (
+        <span className="quiet">
+          {' '}
+          · {working} of {target.sets} Working Sets
+        </span>
+      )}
+    </p>
+  );
 }
 
 /**
@@ -576,6 +607,7 @@ export function Logger({
       ) : (
         <>
           <h3 className="exercise-name">{line.name}</h3>
+          {line.target && <TargetLine target={line.target} sets={line.sets} />}
 
           <LastTimeCard key={lastKey} last={last ?? undefined} failed={last === null} on={date} today={today} />
 

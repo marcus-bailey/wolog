@@ -899,3 +899,61 @@ it('Lines added by name stay when a new date brings another Day', async () => {
   const strip = within(screen.getByRole('navigation', { name: 'Lines' }));
   expect(strip.getAllByRole('button').map((b) => b.textContent)).toEqual(['Bench Press 0', 'Dips 0', 'Curls 0', '+ Line']);
 });
+
+it('a Line shows its Target and counts Working Sets against it; extra Lines have none', async () => {
+  const routine = ppl();
+  routine.targets = { Push: [{ sets: 3, reps_min: 8, reps_max: 10, weight: '135' }] };
+  fakeTodayApi([routine]);
+  const logger = await startPush();
+
+  expect(logger.getByText(/^Target 3 × 8–10 @ 135/)).toHaveTextContent('Target 3 × 8–10 @ 135 · 0 of 3 Working Sets');
+  await userEvent.click(logger.getByRole('button', { name: 'Working' }));
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await logger.findByRole('button', { name: 'Save Set 2' });
+  // A Warmup doesn't count; the Target came with the Snapshot.
+  expect(logger.getByText(/^Target/)).toHaveTextContent('0 of 3 Working Sets');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 2' }));
+  await logger.findByRole('button', { name: 'Save Set 3' });
+  expect(logger.getByText(/^Target/)).toHaveTextContent('1 of 3 Working Sets');
+
+  await userEvent.click(logger.getByRole('button', { name: 'Next Line' }));
+  expect(logger.getByRole('heading', { name: 'Dips' })).toBeInTheDocument();
+  expect(logger.queryByText(/^Target/)).not.toBeInTheDocument();
+});
+
+it('with a Target, the first Set prefills its fewest Reps and its Weight over Last-time', async () => {
+  const routine = ppl();
+  routine.targets = { Push: [{ sets: null, reps_min: 8, reps_max: 10, weight: '135' }] };
+  fakeTodayApi([routine], [past(daysAgo(3), [line('Bench Press', [set('125', 6)])])]);
+  const logger = await startPush();
+  await card(logger).findByText('3 days ago');
+
+  expect(logger.getByText(/^Target/)).toHaveTextContent(/^Target 8–10 @ 135$/);
+  expect(logger.getByLabelText('Weight (lb)')).toHaveValue('135');
+  expect(logger.getByLabelText('Reps')).toHaveValue('8');
+
+  await fill(logger, '140', '9');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await logger.findByRole('button', { name: 'Save Set 2' });
+  // Then the Line's previous Set, as without a Target.
+  expect(logger.getByLabelText('Weight (lb)')).toHaveValue('140');
+  expect(logger.getByLabelText('Reps')).toHaveValue('9');
+});
+
+it('a Target with no Weight takes the Weight from Last-time, or leaves it empty', async () => {
+  const routine = ppl();
+  routine.targets = { Push: [{ sets: 3, reps_min: 5, reps_max: 5, weight: null }, { sets: null, reps_min: 12, reps_max: 12, weight: null }] };
+  fakeTodayApi([routine], [past(daysAgo(3), [line('Bench Press', [set('125', 6)])])]);
+  const logger = await startPush();
+  await card(logger).findByText('3 days ago');
+
+  expect(logger.getByText(/^Target/)).toHaveTextContent('Target 3 × 5 · 0 of 3 Working Sets');
+  expect(logger.getByLabelText('Weight (lb)')).toHaveValue('125');
+  expect(logger.getByLabelText('Reps')).toHaveValue('5');
+
+  await userEvent.click(logger.getByRole('button', { name: 'Next Line' }));
+  await card(logger).findByText('No earlier Sets');
+  expect(logger.getByLabelText('Weight (lb)')).toHaveValue('');
+  expect(logger.getByLabelText('Reps')).toHaveValue('12');
+});
+

@@ -5,7 +5,10 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { RoutineDetail } from './RoutineDetail';
 import { RoutinesProvider } from './RoutinesContext';
 import type { Exercise } from '../exercises/api';
-import type { Day, Turn } from './api';
+import type { Day as ApiDay, Line, Turn } from './api';
+
+/** A Day as the fake keeps it: a Line's Target may be left out, meaning none. */
+type Day = Omit<ApiDay, 'lines'> & { lines: (Omit<Line, 'target'> & Partial<Pick<Line, 'target'>>)[] };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -124,6 +127,16 @@ function fakeApi(exercises: Exercise[] = [], days: Day[] = [], rotation?: Turn[]
       state.days.push(day);
       state.rotation.push({ id: nextId++, day_id: day.id });
       return json(201, day);
+    }
+    const targeted = /^days\/(\d+)\/lines\/(\d+)\/target$/.exec(path);
+    if (targeted) {
+      const day = state.days.find((d) => d.id === Number(targeted[1]))!;
+      const line = day.lines.find((l) => l.id === Number(targeted[2]))!;
+      if (method === 'DELETE') line.target = null;
+      else if ((body.reps_max as number) < (body.reps_min as number)) {
+        return json(422, { code: 'reps_invalid', message: 'The most Reps can’t be fewer than the fewest, like 8–10.' });
+      } else line.target = body as unknown as Line['target'];
+      return json(200, day);
     }
     const m = /^days\/(\d+)(\/lines)?(?:\/(\d+))?$/.exec(path);
     const day = m && state.days.find((d) => d.id === Number(m[1]));
@@ -652,3 +665,69 @@ it('a Routine already destroyed elsewhere goes back to the Routines list', async
   await userEvent.click(screen.getByRole('button', { name: 'Destroy for good' }));
   expect(await screen.findByRole('heading', { name: 'All Routines' })).toBeInTheDocument();
 });
+
+it('sets, changes and clears a Line’s Target', async () => {
+  const { fetch, state } = fakeApi([bench], [{ id: 10, name: 'Push', lines: [{ id: 20, exercise: bench }] }]);
+  renderDetail();
+  await expand('Push');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Set the Target of Bench Press (Line 1)' }));
+  const form = within(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' }));
+  expect(form.queryByRole('button', { name: 'Clear Target' })).not.toBeInTheDocument();
+  await userEvent.type(form.getByLabelText('Sets'), '3');
+  await userEvent.type(form.getByLabelText('Reps'), '8');
+  await userEvent.type(form.getByLabelText('to'), '10');
+  await userEvent.type(form.getByLabelText('Weight'), '135');
+  await userEvent.click(form.getByRole('button', { name: 'Save Target' }));
+
+  expect(await screen.findByRole('button', { name: 'Change the Target of Bench Press (Line 1)' })).toHaveTextContent(
+    'Target 3 × 8–10 @ 135',
+  );
+  expect(screen.queryByRole('form', { name: /^Target of/ })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith(
+    '/wolog/api/days/10/lines/20/target',
+    expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ sets: 3, reps_min: 8, reps_max: 10, weight: '135' }),
+    }),
+  );
+
+  // Change: the form opens with the Target; one number of Reps, no Sets or Weight.
+  await userEvent.click(screen.getByRole('button', { name: 'Change the Target of Bench Press (Line 1)' }));
+  const again = within(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' }));
+  expect(again.getByLabelText('Sets')).toHaveValue('3');
+  expect(again.getByLabelText('to')).toHaveValue('10');
+  await userEvent.clear(again.getByLabelText('Sets'));
+  await userEvent.clear(again.getByLabelText('to'));
+  await userEvent.clear(again.getByLabelText('Weight'));
+  await userEvent.click(again.getByRole('button', { name: 'Save Target' }));
+  await screen.findByRole('button', { name: 'Change the Target of Bench Press (Line 1)' });
+  expect(state.days[0]!.lines[0]!.target).toEqual({ sets: null, reps_min: 8, reps_max: 8, weight: null });
+  expect(screen.getByRole('button', { name: /Target of Bench Press/ })).toHaveTextContent(/^Target 8$/);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Change the Target of Bench Press (Line 1)' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Clear Target' }));
+  expect(await screen.findByRole('button', { name: 'Set the Target of Bench Press (Line 1)' })).toHaveTextContent(
+    'Set a Target',
+  );
+});
+
+it('a Target needs Reps, and a refused Target says why and stays open', async () => {
+  const { fetch } = fakeApi([bench], [{ id: 10, name: 'Push', lines: [{ id: 20, exercise: bench }] }]);
+  renderDetail();
+  await expand('Push');
+  await userEvent.click(screen.getByRole('button', { name: 'Set the Target of Bench Press (Line 1)' }));
+  const form = within(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' }));
+
+  await userEvent.type(form.getByLabelText('Sets'), '3');
+  await userEvent.click(form.getByRole('button', { name: 'Save Target' }));
+  expect(form.getByRole('alert')).toHaveTextContent('A Target needs Reps.');
+  expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/target'), expect.anything());
+
+  await userEvent.type(form.getByLabelText('Reps'), '10');
+  await userEvent.type(form.getByLabelText('to'), '8');
+  await userEvent.click(form.getByRole('button', { name: 'Save Target' }));
+  expect(await screen.findByText('The most Reps can’t be fewer than the fewest, like 8–10.')).toBeInTheDocument();
+  expect(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' })).toBeInTheDocument();
+});
+

@@ -20,7 +20,6 @@ while it has no Sets.
 """
 
 import datetime as dt
-import re
 from collections.abc import Iterable, Sequence
 from decimal import Decimal
 from typing import Annotated
@@ -30,18 +29,20 @@ from pydantic import BaseModel
 from sqlalchemy import CheckConstraint, ForeignKey, Identity, Index, Numeric, UniqueConstraint, delete, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from wolog import exercises
+from wolog import exercises, targets
 from wolog.days import Day, DayLine, Turn, get_routine
 from wolog.db import MAX_ID, Base, get_session
 from wolog.exercises import Exercise, ExerciseOut
 from wolog.pins import SessionRecord, Skip, first_turn_of
 from wolog.refusals import Refusal, documented
 from wolog.routines import Routine
+from wolog.targets import TargetColumns, TargetOut
 from wolog.today import check_today, engaged_as_seen, last_skip, latest_session_date, shown, suggestion
 
 
-class SessionLine(Base):
-    """An ordered appearance of an Exercise on a Session: the Session's own, not linked to a Day Line."""
+class SessionLine(TargetColumns, Base):
+    """An ordered appearance of an Exercise on a Session: the Session's own, not linked to a Day Line.
+    A Line copied from the Day at the Snapshot carries that Day Line's Target as it stood then."""
 
     __tablename__ = "session_line"
     __table_args__ = (
@@ -153,6 +154,7 @@ class SetOut(BaseModel):
 class SessionLineOut(BaseModel):
     id: int
     exercise: ExerciseOut
+    target: TargetOut | None
     sets: list[SetOut]
 
 
@@ -177,7 +179,6 @@ class SessionOut(BaseModel):
 router = APIRouter(tags=["sessions"])
 DbSession = Annotated[Session, Depends(get_session, scope="function")]
 
-_WEIGHT = re.compile(r"\d{1,6}(\.\d{1,3})?")
 MAX_NOTE = 1000
 
 
@@ -203,7 +204,10 @@ def _session_out(db: Session, record: SessionRecord) -> SessionOut:
         day=Named(id=day.id, name=day.name),
         turn_id=record.turn_id,
         version=record.version,
-        lines=[SessionLineOut(id=line.id, exercise=exercises.exercise_out(e), sets=sets[line.id]) for line, e in lines],
+        lines=[
+            SessionLineOut(id=line.id, exercise=exercises.exercise_out(e), target=targets.out(line), sets=sets[line.id])
+            for line, e in lines
+        ],
     )
 
 
@@ -211,19 +215,13 @@ def _set_values(s: SetIn) -> tuple[int, Decimal, bool, str | None]:
     """The Set's stored values, or a refusal saying which field is wrong (spec §4.6)."""
     if not 1 <= s.reps <= MAX_ID:
         raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "reps_invalid", "Reps must be a whole number above 0.")
-    typed = s.weight.strip()
-    if not _WEIGHT.fullmatch(typed):
-        raise Refusal(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "weight_invalid",
-            "Weight must be a number of pounds, 0 or more, like 135 or 22.5.",
-        )
+    weight = targets.parse_weight(s.weight)
     note = (s.note or "").strip() or None
     if note is not None and len(note) > MAX_NOTE:
         raise Refusal(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "note_too_long", f"A Note can be at most {MAX_NOTE} characters."
         )
-    return s.reps, Decimal(typed), s.warmup, note
+    return s.reps, weight, s.warmup, note
 
 
 def _new_exercises(db: Session, ids: Iterable[int]) -> dict[int, Exercise]:
@@ -420,12 +418,13 @@ def create_session(body: SessionCreate, db: DbSession) -> SessionOut:
     db.flush()
     for position, line in enumerate(body.lines):
         if line.day_line_id is not None:
-            exercise_id = day_lines[line.day_line_id].exercise_id
+            source = day_lines[line.day_line_id]
+            row = SessionLine(session_id=record.id, exercise_id=source.exercise_id, position=position)
+            targets.copy(source, row)
         else:
             key = line.exercise_id if line.exercise_id is not None else line.name
             assert key is not None
-            exercise_id = extra[key]
-        row = SessionLine(session_id=record.id, exercise_id=exercise_id, position=position)
+            row = SessionLine(session_id=record.id, exercise_id=extra[key], position=position)
         db.add(row)
         db.flush()
         _write_sets(db, row, line.sets, {})
