@@ -4,6 +4,7 @@ import { ago, shownDate } from '../dates';
 import { listExercises, type Exercise } from '../exercises/api';
 import { getRoutine, type Day } from '../routines/api';
 import { getLastTime, type LastTime, type SavedSet, type Session, type SetValues } from '../sessions/api';
+import { progressOf } from '../progress';
 import { formatTarget, type Target } from '../targets';
 import type { Suggestion } from './api';
 
@@ -442,6 +443,9 @@ function AddLine({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (name: strin
  * values, a Warmup toggle, a Note and a large Save Set N; Previous and Next Line, and Remove Line
  * while the Line has no Sets. Delete Session once there is one.
  *
+ * A Set chip's outline is green when it is up on Last-time and salmon when it is down (see
+ * `progressOf`).
+ *
  * Above the inputs, the Last-time card of the Line's Exercise. Weight and Reps are prefilled per
  * §4.8 until typed over: after a save that is the Set just saved; on another Line, its own previous
  * Set or Last-time. The mark resets to Working and the Note to blank.
@@ -480,6 +484,8 @@ export function Logger({
   const lastKey = line && exerciseKey(line);
   const last = lastKey === undefined ? undefined : lastTimes[lastKey];
   const prefill = prefillOf(line, last ?? undefined);
+  /** Each of today's Sets on the Line, up or down on its counterpart in Last-time. */
+  const progress = line ? progressOf(line.sets, last?.last_time) : [];
   const weight = typedWeight ?? prefill.weight;
   const reps = typedReps ?? prefill.reps;
 
@@ -617,12 +623,15 @@ export function Logger({
                 <li key={s.id}>
                   <button
                     type="button"
-                    className={s.warmup ? 'chip set warmup' : 'chip set'}
+                    className={['chip set', s.warmup && 'warmup', progress[i]].filter(Boolean).join(' ')}
                     aria-expanded={editing === i}
                     onClick={() => setEditing(editing === i ? null : i)}
                   >
                     {s.weight} × {s.reps}
                     {s.warmup && <span className="visually-hidden"> Warmup</span>}
+                    {progress[i] && (
+                      <span className="visually-hidden">{progress[i] === 'up' ? ' Up on last time' : ' Down on last time'}</span>
+                    )}
                     {s.note && (
                       <span className="note-dot">
                         <span aria-hidden="true">•</span>

@@ -6,6 +6,8 @@
   --line: #ddd;
   --accent: #1f6feb;
   --refusal: #b42318;
+  --up: #2da44e;
+  --down: #fa8072;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, sans-serif;
   font-size: 18px;
@@ -22,6 +24,8 @@
     --line: #333;
     --accent: #58a6ff;
     --refusal: #ff7b72;
+    --up: #3fb950;
+    --down: #f4a196;
   }
 }
 * {
@@ -510,6 +514,13 @@ p.target {
 .chip.set.warmup {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+/* Up or down on Last-time: the outline only, so a Warmup keeps its tint. */
+.chip.set.up {
+  border-color: var(--up);
+}
+.chip.set.down {
+  border-color: var(--down);
 }
 .note-dot {
   margin-left: 0.25rem;
