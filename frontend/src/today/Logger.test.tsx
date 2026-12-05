@@ -659,6 +659,41 @@ it('every Line shows Last-time: the latest earlier Session with a Set of its Exe
   expect(await card(logger).findByText('No earlier Sets')).toBeInTheDocument();
 });
 
+it('a saved Set’s outline is green when up on Last-time, salmon when down, plain when the same', async () => {
+  fakeTodayApi(
+    [ppl()],
+    [past(daysAgo(3), [line('Bench Press', [set('45', 10, { warmup: true }), set('135', 5), set('135', 5), set('135', 5), set('135', 5)])])],
+  );
+  const logger = await startPush();
+  expect(await card(logger).findByText('3 days ago')).toBeInTheDocument();
+
+  const saves: [string, string, boolean][] = [
+    ['45', '10', true], // the same as Last-time's Warmup
+    ['140', '5', false], // more Weight
+    ['135', '4', false], // fewer Reps
+    ['140', '3', false], // more Weight, fewer Reps: Weight decides
+    ['135', '5', false], // the same
+    ['135', '5', false], // no counterpart in Last-time
+  ];
+  for (const [i, [weight, reps, warmup]] of saves.entries()) {
+    await fill(logger, weight, reps);
+    if (warmup) await userEvent.click(logger.getByRole('button', { name: 'Working' }));
+    await userEvent.click(logger.getByRole('button', { name: `Save Set ${i + 1}` }));
+    await logger.findByRole('button', { name: `Save Set ${i + 2}` });
+  }
+
+  const chips = within(logger.getByRole('list', { name: 'Today’s Sets' })).getAllByRole('button');
+  expect(chips.map((c) => [...c.classList].filter((k) => k === 'up' || k === 'down'))).toEqual([[], ['up'], ['down'], ['up'], [], []]);
+  expect(chips.map((c) => c.textContent)).toEqual([
+    '45 × 10 Warmup',
+    '140 × 5 Up on last time',
+    '135 × 4 Down on last time',
+    '140 × 3 Up on last time',
+    '135 × 5',
+    '135 × 5',
+  ]);
+});
+
 it('every Line of the same Exercise shows the same Last-time', async () => {
   fakeTodayApi(
     [{ ...ppl(), lines: { Push: ['Bench Press', 'Dips', 'Bench Press'] } }],
