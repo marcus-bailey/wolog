@@ -1,4 +1,5 @@
 #!/bin/bash
+# The manual fallback, over SSH: merges to main deploy automatically (README, "Deploying").
 # Deploys Wolog to the AWS server (apps.marcusbailey.com/wolog/). Run on the Mac, from anywhere
 # in the repo, after CI has passed on main:
 #

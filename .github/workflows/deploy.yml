@@ -1,0 +1,117 @@
+name: Deploy
+
+# Deploys a commit's images to the AWS server through Systems Manager Run Command (apps-server,
+# infra/app-deploys.tf). CI runs it after pushing main's images. Run it from the Actions tab
+# (Deploy, Run workflow) to deploy another commit on main, e.g. to roll back.
+# How it works, and what to do when it fails: README, "Deploying".
+#
+# The same file is in each app's repo; only the env block below differs.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit on main to deploy (default, main's latest)
+        required: false
+
+env:
+  APP: wolog
+  URL: https://apps.marcusbailey.com/wolog/
+  AWS_REGION: us-west-2
+  # From apps-server (infra/app-deploys.tf): `tofu output deploy_roles`, the document, and the
+  # server's managed node id (managed_node_id in its terraform.tfvars).
+  AWS_ROLE: arn:aws:iam::709987962479:role/github-deploy-wolog
+  DOCUMENT: deploy-wolog
+  NODE: mi-0989de2d17113e71f
+  HELP: https://github.com/marcus-bailey/wolog#deploying
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # to sign in to AWS
+    # One deploy at a time; a newer one waits for the running one.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # to check the commit is on main
+
+      - name: Pick the commit
+        id: commit
+        env:
+          INPUT: ${{ inputs.commit }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Deploy runs only from main (the AWS role trusts only main)."; exit 1
+          fi
+          if [ -n "$INPUT" ] && ! [[ "$INPUT" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::'$INPUT' isn't a commit hash."; exit 1
+          fi
+          if ! sha=$(git rev-parse --verify --quiet "${INPUT:-$GITHUB_SHA}^{commit}"); then
+            echo "::error::No commit $INPUT in this repo."; exit 1
+          fi
+          # CI pushes images for pull requests too: only deploy what's been merged.
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$sha isn't on main."; exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${sha::7}" >> "$GITHUB_OUTPUT"
+          echo "Deploying sha-${sha::7}: $(git log -1 --format=%s "$sha")"
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # The server's compose file is pinned in apps-server, not taken from here (README,
+      # "Deploying"). Stop before touching the server if this commit's differs.
+      - name: Check the server has this commit's compose file
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          strip() { grep -vE '^[[:space:]]*(#|$)' || true; }
+          aws ssm get-document --name "$DOCUMENT" --query Content --output text \
+            | jq -r '.mainSteps[0].inputs.runCommand[]' \
+            | sed -n "/<<'COMPOSE'\$/,/^COMPOSE\$/p" | sed '1d;$d' | strip > server.yml
+          git show "$SHA:docker-compose.aws.yml" | strip > commit.yml
+          if [ ! -s server.yml ]; then
+            echo "::error::Couldn't find the compose file in $DOCUMENT."; exit 1
+          fi
+          if ! diff -u --label "server ($DOCUMENT)" --label "docker-compose.aws.yml at ${SHA::7}" server.yml commit.yml; then
+            echo "::error::docker-compose.aws.yml changed: the server doesn't have this version yet. In apps-server, set $APP's compose_commit to $SHA (infra/app-deploys.tf), tofu apply, then re-run this job. See $HELP"
+            exit 1
+          fi
+
+      - name: Deploy
+        env:
+          TAG: ${{ steps.commit.outputs.tag }}
+        run: |
+          id=$(aws ssm send-command --document-name "$DOCUMENT" --instance-ids "$NODE" \
+            --parameters "tag=$TAG" --timeout-seconds 120 \
+            --comment "$APP $TAG, run $GITHUB_RUN_ID" --query Command.CommandId --output text)
+          echo "Command $id"
+          # The script waits up to 2 minutes for the health check, after pulling; give up at 12.
+          status=Pending
+          for _ in $(seq 144); do
+            sleep 5
+            if ! out=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$NODE" \
+                         --query Status --output text 2>&1); then
+              # Right after sending, the invocation may not exist yet.
+              [[ "$out" == *InvocationDoesNotExist* ]] && continue
+              echo "$out" >&2; exit 1
+            fi
+            status=$out
+            case $status in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$NODE" \
+            --output json | jq -r '.StandardOutputContent, .StandardErrorContent'
+          if [ "$status" != Success ]; then
+            echo "::error::Deploy $status. The output above is from the server. See $HELP"; exit 1
+          fi
+          echo "Deployed $TAG: $URL"
