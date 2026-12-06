@@ -73,20 +73,41 @@ and `wolog-backend` (migrations, then one Uvicorn process), on the server's `app
 (and `apps-db` for the API), publishing no port. The nginx routes live in apps-server
 (`server/nginx/locations/wolog.inc`); Postgres and its backups are the server's too.
 
-### Updates and rollback
+### Deploying
 
-After merging, once CI has passed on main, from the Mac:
+**Merging to `main` deploys.** Once CI has pushed the commit's images, its `deploy` job
+(`.github/workflows/deploy.yml`) signs in to AWS with GitHub's OIDC token and runs the
+`deploy-wolog` Systems Manager document on the server. The document writes the compose file,
+pulls `sha-<commit>`, starts it and waits until both containers are healthy. Only then does it
+record the tag as `WOLOG_TAG` in `/srv/wolog/.env` and remove older images. The Actions run
+shows the server's output, and fails if the pull or a health check fails: the new containers are
+left up for their logs, and `.env` still names the last healthy release. There's no SSH and no AWS
+key in GitHub; the role, the document and the server's registration are in apps-server
+(`infra/app-deploys.tf`; its README, "App deploys", has the details).
 
-```sh
-deploy/aws/deploy.sh             # main's latest commit
-deploy/aws/deploy.sh 1a2b3c4     # a particular commit, e.g. to roll back
-```
+**`docker-compose.aws.yml` is applied from apps-server, not from here.** A compose file decides
+what a container may do on the server, and the deploy runs as root on a server shared by every
+app. So the server uses this file as of a commit pinned in apps-server, and a merge here alone
+can't change it. Before deploying, the job compares the server's copy with this commit's
+(ignoring comments and blank lines). When you change the file:
 
-It copies the compose file to the server, pulls that commit's images, starts them, waits for both
-containers to be healthy and prints their status. Only a healthy release is recorded in
-`/srv/wolog/.env` (`WOLOG_TAG`); if it isn't healthy, the script says so and names the release to
-roll back to. Migrations run when the API starts and don't
-undo: rolling back past a migration needs a restore (below) or a hand-written fix.
+1. Merge as usual. The deploy fails with "docker-compose.aws.yml changed", before touching the
+   server. That's expected.
+2. In apps-server, set wolog's `compose_commit` in `infra/app-deploys.tf` to that commit's full
+   hash, check `tofu plan`, and `tofu apply`.
+3. Re-run the failed deploy job from the Actions tab. The new compose file and images go live
+   together.
+
+**Rolling back:** Actions tab, **Deploy**, **Run workflow** with the commit to deploy (a hash on
+`main`; empty means main's latest). Its images must still be in the registry (the newest 20 are
+kept). If the compose file has changed since that commit, the check stops it; pin that commit in
+apps-server first.
+
+Migrations run when the backend starts and don't undo: rolling back past a migration needs a
+restore or a hand-written fix.
+
+**By hand:** `deploy/aws/deploy.sh [commit]` still deploys over SSH from the Mac (home only),
+copying this repo's compose file directly. Use it only if the automatic deploy is broken.
 
 ### First time
 
@@ -104,7 +125,8 @@ sudo install -d -o admin -g admin /srv/wolog
 The server is already logged in to GitHub's registry for the other apps; if a pull is refused,
 make a classic token with only `read:packages` and run `docker login ghcr.io -u marcus-bailey`.
 
-Then `deploy/aws/deploy.sh` from the Mac, and open https://apps.marcusbailey.com/wolog/.
+Then run **Deploy** from the Actions tab (or `deploy/aws/deploy.sh` from the Mac), and open
+https://apps.marcusbailey.com/wolog/.
 `.env.example` lists what `/srv/wolog/.env` holds.
 
 ### Handy commands (on the server)

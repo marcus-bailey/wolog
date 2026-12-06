@@ -53,7 +53,7 @@ jobs:
       - run: npm run build
 
   # Builds both production images and pushes them to GitHub's container registry (private, like
-  # the repo) for the AWS server, tagged sha-<first 7 of the commit>. deploy/aws/deploy.sh pulls a
+  # the repo) for the AWS server, tagged sha-<first 7 of the commit>. The deploy job pulls a
   # commit's tag. Pull requests build without pushing: only main's commits are deployed, and
   # pruning then keeps the newest 20 of them to roll back to.
   docker:
@@ -92,6 +92,15 @@ jobs:
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+  # Deploys main to the AWS server once its images are pushed (README, "Deploying").
+  deploy:
+    if: github.event_name == 'push'
+    needs: [docker]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
 
   # Keeps the registry small: the newest 20 versions of each image (plenty to roll back to).
   prune-images:

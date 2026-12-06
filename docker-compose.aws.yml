@@ -1,5 +1,8 @@
-# AWS server (apps.marcusbailey.com/wolog/, behind the login). Deployed by deploy/aws/deploy.sh
-# to /srv/wolog on the server, with its .env next to it; don't run it by hand from the repo.
+# AWS server (apps.marcusbailey.com/wolog/, behind the login). Runs on the server as
+# /srv/wolog/compose.yml, with its .env next to it; don't run it by hand from the repo.
+#
+# Changing this file? The server gets it only through apps-server, which pins the commit to take
+# it from: merge, then update compose_commit there (README, "Deploying").
 #
 # The images are built by CI on every commit to main (ghcr.io, private). WOLOG_TAG picks the
 # commit: sha-<7 chars>. The database is the server's shared Postgres (apps-postgres), with its
