@@ -45,8 +45,8 @@ A run of two or more adjacent Lines, on a Day or a Session, done in rounds: one 
 _Avoid_: superset, giant set, group, block (as the name of the run)
 
 **Target**:
-An optional plan on a Line for all its Sets: how many Sets, how many Reps (one number or a range), and optionally what Weight. A Day Line's Target is copied onto the Session Line with the Snapshot. A Target is a plan, not a record; nothing checks Sets against it.
-_Avoid_: goal, prescription, plan (as the name of the field), rep range (as the whole Target)
+An optional plan on a Line for its Working Sets, in one or more steps: each says how many Sets, how many Reps (one number or a range), and optionally what Weight, such as two lighter Sets then a heavier one. A Day Line's Target is copied onto the Session Line with the Snapshot. A Target is a plan, not a record; nothing checks Sets against it.
+_Avoid_: goal, prescription, plan (as the name of the field), rep range (as the whole Target); stage, phase, block (as a step)
 
 **Set**:
 One recorded effort on a Session Line, with Reps, Weight, a mark of Warmup or Working, and an optional Note.

@@ -29,7 +29,7 @@ import {
 } from './api';
 import { useRoutines } from './RoutinesContext';
 import { circuitPlaces, moveLine } from '../circuits';
-import { formatTarget } from '../targets';
+import { formatTarget, type Step, type Target } from '../targets';
 
 /**
  * Routine detail (spec §5): Duplicate and Destroy for the Routine, the rotation as numbered Turns
@@ -881,7 +881,7 @@ interface TargetFormProps {
   line: Line;
   label: string;
   busy: boolean;
-  onSave: (target: { sets: number | null; reps_min: number; reps_max: number; weight: string | null }) => void;
+  onSave: (target: Target) => void;
   onClear: () => void;
   onCancel: () => void;
 }
@@ -892,35 +892,67 @@ function wholeOrNull(typed: string): number | null {
   return t === '' ? null : /^\d+$/.test(t) ? Number(t) : NaN;
 }
 
+/** A step as typed in the form. */
+interface StepFields {
+  sets: string;
+  repsMin: string;
+  repsMax: string;
+  weight: string;
+}
+
+const EMPTY_STEP: StepFields = { sets: '', repsMin: '', repsMax: '', weight: '' };
+
+function fieldsOf(step: Step): StepFields {
+  return {
+    sets: step.sets?.toString() ?? '',
+    repsMin: String(step.reps_min),
+    repsMax: step.reps_max !== step.reps_min ? String(step.reps_max) : '',
+    weight: step.weight ?? '',
+  };
+}
+
 /**
- * Edits a Line's Target: Sets (optional), Reps as one number or a range, Weight (optional). The API
- * checks the values, and its refusal names the field.
+ * Edits a Line's Target, in one or more steps: each with Sets, Reps as one number or a range, and
+ * Weight (optional). + Step adds one at the end, ✕ removes one. Every step but the last needs Sets;
+ * the API checks the values, and its refusal names the step and the field.
  */
 function TargetForm({ line, label, busy, onSave, onClear, onCancel }: TargetFormProps) {
   const id = useId();
   const t = line.target;
-  const [sets, setSets] = useState(t?.sets?.toString() ?? '');
-  const [repsMin, setRepsMin] = useState(t ? String(t.reps_min) : '');
-  const [repsMax, setRepsMax] = useState(t && t.reps_max !== t.reps_min ? String(t.reps_max) : '');
-  const [weight, setWeight] = useState(t?.weight ?? '');
-  const [missing, setMissing] = useState(false);
+  const [steps, setSteps] = useState<StepFields[]>(t ? t.steps.map(fieldsOf) : [EMPTY_STEP]);
+  /** The step (from 1) found with no Reps, or null. */
+  const [missing, setMissing] = useState<number | null>(null);
+  const several = steps.length > 1;
+
+  const change = (index: number, key: keyof StepFields, value: string) =>
+    setSteps(steps.map((step, i) => (i === index ? { ...step, [key]: value } : step)));
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const min = wholeOrNull(repsMin);
-    setMissing(min === null);
-    if (min === null) return;
-    onSave({ sets: wholeOrNull(sets), reps_min: min, reps_max: wholeOrNull(repsMax) ?? min, weight: weight.trim() || null });
+    const gap = steps.findIndex((step) => wholeOrNull(step.repsMin) === null);
+    setMissing(gap < 0 ? null : gap + 1);
+    if (gap >= 0) return;
+    onSave({
+      steps: steps.map((step) => {
+        const min = wholeOrNull(step.repsMin)!;
+        return {
+          sets: wholeOrNull(step.sets),
+          reps_min: min,
+          reps_max: wholeOrNull(step.repsMax) ?? min,
+          weight: step.weight.trim() || null,
+        };
+      }),
+    });
   };
 
-  const field = (key: string, text: string, value: string, set: (v: string) => void, mode: 'numeric' | 'decimal') => (
+  const field = (index: number, key: keyof StepFields, text: string, mode: 'numeric' | 'decimal') => (
     <div>
-      <label htmlFor={`${id}-${key}`}>{text}</label>
+      <label htmlFor={`${id}-${index}-${key}`}>{text}</label>
       <input
-        id={`${id}-${key}`}
+        id={`${id}-${index}-${key}`}
         inputMode={mode}
-        value={value}
-        onChange={(e) => set(e.target.value)}
+        value={steps[index]![key]}
+        onChange={(e) => change(index, key, e.target.value)}
         autoComplete="off"
       />
     </div>
@@ -928,20 +960,41 @@ function TargetForm({ line, label, busy, onSave, onClear, onCancel }: TargetForm
 
   return (
     <form className="target-form" aria-label={`Target of ${label}`} onSubmit={onSubmit}>
-      <div className="target-fields">
-        {field('sets', 'Sets', sets, setSets, 'numeric')}
-        {field('min', 'Reps', repsMin, setRepsMin, 'numeric')}
-        {field('max', 'to', repsMax, setRepsMax, 'numeric')}
-        {field('weight', 'Weight', weight, setWeight, 'decimal')}
-      </div>
-      {missing && (
+      {steps.map((_, i) => (
+        <fieldset key={i} className="target-step" aria-label={several ? `Step ${i + 1}` : undefined}>
+          {several && (
+            <div className="row step-head">
+              <span className="eyebrow">Step {i + 1}</span>
+              <button
+                type="button"
+                className="icon danger"
+                aria-label={`Remove step ${i + 1}`}
+                disabled={busy}
+                onClick={() => setSteps(steps.filter((__, j) => j !== i))}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          <div className="target-fields">
+            {field(i, 'sets', 'Sets', 'numeric')}
+            {field(i, 'repsMin', 'Reps', 'numeric')}
+            {field(i, 'repsMax', 'to', 'numeric')}
+            {field(i, 'weight', 'Weight', 'decimal')}
+          </div>
+        </fieldset>
+      ))}
+      {missing !== null && (
         <p className="refusal" role="alert">
-          A Target needs Reps.
+          {several ? `Step ${missing} needs Reps.` : 'A Target needs Reps.'}
         </p>
       )}
       <div className="row actions">
         <button type="submit" disabled={busy}>
           Save Target
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => setSteps([...steps, EMPTY_STEP])}>
+          + Step
         </button>
         {t && (
           <button type="button" className="secondary danger" disabled={busy} onClick={onClear}>

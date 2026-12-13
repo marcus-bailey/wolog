@@ -941,7 +941,7 @@ it('Lines added by name stay when a new date brings another Day', async () => {
 
 it('a Line shows its Target and counts Working Sets against it; extra Lines have none', async () => {
   const routine = ppl();
-  routine.targets = { Push: [{ sets: 3, reps_min: 8, reps_max: 10, weight: '135' }] };
+  routine.targets = { Push: [{ steps: [{ sets: 3, reps_min: 8, reps_max: 10, weight: '135' }] }] };
   fakeTodayApi([routine]);
   const logger = await startPush();
 
@@ -962,7 +962,7 @@ it('a Line shows its Target and counts Working Sets against it; extra Lines have
 
 it('with a Target, the first Set prefills its fewest Reps and its Weight over Last-time', async () => {
   const routine = ppl();
-  routine.targets = { Push: [{ sets: null, reps_min: 8, reps_max: 10, weight: '135' }] };
+  routine.targets = { Push: [{ steps: [{ sets: null, reps_min: 8, reps_max: 10, weight: '135' }] }] };
   fakeTodayApi([routine], [past(daysAgo(3), [line('Bench Press', [set('125', 6)])])]);
   const logger = await startPush();
   await card(logger).findByText('3 days ago');
@@ -981,7 +981,7 @@ it('with a Target, the first Set prefills its fewest Reps and its Weight over La
 
 it('a Target with no Weight takes the Weight from Last-time, or leaves it empty', async () => {
   const routine = ppl();
-  routine.targets = { Push: [{ sets: 3, reps_min: 5, reps_max: 5, weight: null }, { sets: null, reps_min: 12, reps_max: 12, weight: null }] };
+  routine.targets = { Push: [{ steps: [{ sets: 3, reps_min: 5, reps_max: 5, weight: null }] }, { steps: [{ sets: null, reps_min: 12, reps_max: 12, weight: null }] }] };
   fakeTodayApi([routine], [past(daysAgo(3), [line('Bench Press', [set('125', 6)])])]);
   const logger = await startPush();
   await card(logger).findByText('3 days ago');
@@ -1008,9 +1008,9 @@ const arms = (): FakeRoutine => ({
   targets: {
     Arms: [
       null,
-      { sets: 3, reps_min: 10, reps_max: 10, weight: '50' },
-      { sets: 4, reps_min: 10, reps_max: 10, weight: '30' },
-      { sets: null, reps_min: 12, reps_max: 12, weight: '15' },
+      { steps: [{ sets: 3, reps_min: 10, reps_max: 10, weight: '50' }] },
+      { steps: [{ sets: 4, reps_min: 10, reps_max: 10, weight: '30' }] },
+      { steps: [{ sets: null, reps_min: 12, reps_max: 12, weight: '15' }] },
     ],
   },
   circuits: { Arms: [false, false, true, true] },
@@ -1175,4 +1175,102 @@ it('a Cue is cut short until tapped, and tapping again cuts it again', async () 
   expect(cue).toHaveAttribute('aria-expanded', 'true');
   await userEvent.click(cue);
   expect(cue).toHaveClass('clamped');
+});
+
+/** Push with one Line of Bench Press, planned as 2 × 12 @ 30, then 1 × 6–8 @ 50. */
+const stepped = (): FakeRoutine => ({
+  ...ppl(),
+  lines: { Push: ['Bench Press'], Pull: ['Rows'] },
+  targets: {
+    Push: [
+      {
+        steps: [
+          { sets: 2, reps_min: 12, reps_max: 12, weight: '30' },
+          { sets: 1, reps_min: 6, reps_max: 8, weight: '50' },
+        ],
+      },
+    ],
+  },
+});
+
+async function saveAndWait(logger: ReturnType<typeof within>, n: number) {
+  await userEvent.click(logger.getByRole('button', { name: `Save Set ${n}` }));
+  await logger.findByRole('button', { name: `Save Set ${n + 1}` });
+}
+
+it('a Target in steps marks the step the next Working Set is in, and counts against all its Sets', async () => {
+  fakeTodayApi([stepped()]);
+  const logger = await startPush();
+  const target = () => logger.getByText(/^Target/);
+  const current = () => target().querySelector('[aria-current="step"]')?.textContent;
+
+  expect(target()).toHaveTextContent('Target 2 × 12 @ 30, 1 × 6–8 @ 50 · 0 of 3 Working Sets');
+  expect(current()).toBe('2 × 12 @ 30');
+
+  // A Warmup doesn't count towards the steps.
+  await userEvent.click(logger.getByRole('button', { name: 'Working' }));
+  await saveAndWait(logger, 1);
+  expect(current()).toBe('2 × 12 @ 30');
+  await saveAndWait(logger, 2);
+  await saveAndWait(logger, 3);
+  expect(target()).toHaveTextContent('· 2 of 3 Working Sets');
+  expect(current()).toBe('1 × 6–8 @ 50');
+  await saveAndWait(logger, 4);
+  // Past the plan, the last step stays marked.
+  expect(target()).toHaveTextContent('· 3 of 3 Working Sets');
+  expect(current()).toBe('1 × 6–8 @ 50');
+});
+
+it('prefill follows the step: its first Set takes the step’s Reps and Weight, then the previous Set', async () => {
+  fakeTodayApi([stepped()]);
+  const logger = await startPush();
+  const prefilled = () => [
+    (logger.getByLabelText('Weight (lb)') as HTMLInputElement).value,
+    (logger.getByLabelText('Reps') as HTMLInputElement).value,
+  ];
+
+  expect(prefilled()).toEqual(['30', '12']);
+  await fill(logger, '35', '12');
+  await saveAndWait(logger, 1);
+  expect(prefilled()).toEqual(['35', '12']); // the previous Set, within the step
+  await saveAndWait(logger, 2);
+  expect(prefilled()).toEqual(['50', '6']); // the heavier step starts
+  await fill(logger, '55', '7');
+  await saveAndWait(logger, 3);
+  expect(prefilled()).toEqual(['55', '7']);
+});
+
+it('in a Circuit, a Line with steps has room until all its steps’ Sets are done', async () => {
+  const routine = arms();
+  // Pushdown: 1 light Set then 1 heavy one (2 in all); Curl: 3 Sets.
+  routine.targets = {
+    Arms: [
+      null,
+      {
+        steps: [
+          { sets: 1, reps_min: 12, reps_max: 12, weight: '30' },
+          { sets: 1, reps_min: 8, reps_max: 8, weight: '50' },
+        ],
+      },
+      { steps: [{ sets: 3, reps_min: 10, reps_max: 10, weight: '30' }] },
+      { steps: [{ sets: 3, reps_min: 12, reps_max: 12, weight: '15' }] },
+    ],
+  };
+  const { sessions } = fakeTodayApi([routine]);
+  const logger = await startArms();
+  const strip = within(logger.getByRole('navigation', { name: 'Lines' }));
+  await userEvent.click(strip.getByRole('button', { name: /^Pushdown/ }));
+  expect(logger.getByText(/^Circuit · Round/)).toHaveTextContent('Round 1 of 3');
+
+  const saved = () => sessions[0]?.lines.reduce((n, l) => n + l.sets.length, 0) ?? 0;
+  const order: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    order.push(heading(logger)!);
+    const before = saved();
+    await userEvent.click(logger.getByRole('button', { name: /^Save Set/ }));
+    await waitFor(() => expect(saved()).toBe(before + 1));
+    await waitFor(() => expect(logger.getByRole('button', { name: /^Save Set/ })).toBeEnabled());
+  }
+  // Pushdown drops out after its 2 Sets; Curl and Lateral raise go on to a third round.
+  expect(order).toEqual(['Pushdown', 'Curl', 'Lateral raise', 'Pushdown', 'Curl', 'Lateral raise', 'Curl']);
 });

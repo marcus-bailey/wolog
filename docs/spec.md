@@ -55,7 +55,7 @@ Skip ──> Routine, Day, Turn?
 | **Turn** | Routine, Day, position | Names a Day of the same Routine. Identity survives reordering. A Day may have several Turns. |
 | **Session** | date, Routine, Day, Turn (nullable), ordered Session Lines | At most one per civil date across all Routines. Has at least one Set. Date and Routine never change. Day must belong to the Routine. |
 | **Session Line** | Session, Exercise, position, Target (optional), joined, Cue (optional), ordered Sets | Own copy, not linked to the Day after the Snapshot. A Line copied from the Day carries that Day Line's Target, Circuit and Cue as they stood then. Joined as on a Day Line. |
-| **Target** | Sets (optional), Reps min and max, Weight (optional) | Reps make the Target: whole numbers ≥ 1, min ≤ max (equal for one number). Sets is a whole number ≥ 1. Weight is lb as typed, ≥ 0, like a Set's. |
+| **Target** | ordered steps (1 to 20), each: Sets (optional on the last step), Reps min and max, Weight (optional) | Reps make a step: whole numbers ≥ 1, min ≤ max (equal for one number). Sets is a whole number ≥ 1, required on every step but the last. Weight is lb as typed, ≥ 0, like a Set's. Stored whole with its Line. |
 | **Set** | Reps, Weight, Warmup flag, Note | Reps is a positive integer. Weight is a non-negative decimal in lb. Warmup defaults to false (Working). Note is optional free text. |
 | **Skip** | date, Routine, Day, Turn (nullable), order within date | Belongs to the Routine that was engaged when it was made. No Session on that Routine on that date. |
 
@@ -104,7 +104,9 @@ Source: [How Days and Routines are authored](https://github.com/marcus-bailey/wo
 - Rename is a label change. History shows the current name.
 - A Day cannot move to another Routine. **Duplicate** it into the same Routine or another one instead. The copy gets new Lines with the same Exercises and Targets in the same order, needs a unique name, gets one Turn at the end of the target rotation, and keeps no link back.
 - A Day's Lines are always editable, even after Sessions have Snapshotted the Day: add, attach, create, reorder, remove, and duplicate Exercises. A Line of a Retired Exercise stays. A new Line cannot pick a Retired Exercise.
-- **Target** (source: [Targets](https://github.com/marcus-bailey/wolog/issues/50)): each Day Line may have one Target for all its Sets: optional Sets, Reps as one number or a range, and optional Weight. Shown as `3 × 8–10 @ 135`, `8–10 @ 135`, `3 × 8`, or `8`. It can be set, changed, and cleared at any time; Sessions already logged keep the Target they were copied with. A refused value names the field. There are no per-Set Targets, no hit-or-miss marks, and no progression rules.
+- **Target** (sources: [Targets](https://github.com/marcus-bailey/wolog/issues/50), [Targets in steps](https://github.com/marcus-bailey/wolog/issues/60)): each Day Line may have one Target planning its Working Sets in one or more **steps**. Each step has Sets, Reps as one number or a range, and optional Weight; every step but the last needs a Sets count, and the last may leave it out. A one-step Target is shown as `3 × 8–10 @ 135`, `8–10 @ 135`, `3 × 8`, or `8`; steps are joined by commas, `2 × 12 @ 30, 1 × 6–8 @ 50`. A ramp is one-Set steps. It can be set, changed, and cleared at any time, adding and removing steps; Sessions already logged keep the Target they were copied with. A refused value names the field, and the step when there are several.
+  - **Which step a Set is in:** counted by Working Sets in order (Warmups don't count). Working Sets past the planned total stay in the last step.
+  - There are no hit-or-miss marks and no progression rules.
 - **Cue** (source: [Cues](https://github.com/marcus-bailey/wolog/issues/59)): each Day Line may have one Cue, free text saying how to perform it ("6–8 reps, rest 3s, 3–4 reps, rest 3s, 1–2 reps"). It is trimmed with its line breaks kept; blank means none; at most 1000 characters. It can be set, changed, and cleared at any time from Routine detail; Sessions already logged keep the Cue they were copied with. A Cue is part of the plan; a Set's Note records how that Set went. There is no structured protocol (rest-pause, clusters, timers) and no formatting.
 - **Circuit** (source: [Circuits](https://github.com/marcus-bailey/wolog/issues/57)): a run of two or more adjacent Lines done in rounds, one Set of each in turn, then rest. A Line is in at most one Circuit; a Circuit has no name, Target or fields of its own.
   - Join a Line and the next one in a Circuit, or split them apart, from the Line before. Joining Lines that are each in a Circuit makes them one.
@@ -231,8 +233,9 @@ Source: [What last-time shows while logging](https://github.com/marcus-bailey/wo
   - Every Line of the Exercise in today's Session shows the same block.
 - **Nothing earlier:** a quiet "No earlier Sets", with no placeholder numbers.
 - **Prefill** of a new Set's inputs, which are not saved until Save:
-  - If this Line already has Sets, copy Reps and Weight from the Line's previous Set.
-  - Otherwise, if the Line has a Target, Reps are its minimum, and Weight is its Weight or, without one, Last-time's as below.
+  - If this Line already has Sets and has a Target whose next Working Set starts a later step, Reps are that step's minimum, and Weight is its Weight or, without one, the previous Set's.
+  - Otherwise, if this Line already has Sets, copy Reps and Weight from the Line's previous Set.
+  - Otherwise, if the Line has a Target, Reps are its first step's minimum, and Weight is that step's Weight or, without one, Last-time's as below.
   - Otherwise copy them from Last-time's first Working Set, or its first Set if it has no Working Set.
   - Otherwise leave the inputs empty.
   - The mark always resets to Working and the Note to blank.
@@ -274,8 +277,8 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
 - A chip strip across the top, one chip per Line with its Set count, plus **+ Line**. A Circuit's chips share an underline.
 - Then, for the current Line:
   - the Exercise name
-  - on a Line in a Circuit, **Circuit · Round N of M**: N is the Line's Working Sets + 1; M is the highest Target Sets count in the Circuit, left out when no Line has one
-  - the Line's Target, if any, with how many Working Sets are saved against its Sets count (`· 1 of 3 Working Sets`)
+  - on a Line in a Circuit, **Circuit · Round N of M**: N is the Line's Working Sets + 1; M is the highest total Sets count of a Target in the Circuit (all its steps), left out when no Line has one
+  - the Line's Target, if any, with how many Working Sets are saved against the Sets count of all its steps (`· 1 of 3 Working Sets`); with several steps, the step the next Working Set is in is marked
   - the Line's Cue, if any, on every visit (each round of a Circuit included): cut to three lines, and tapping shows the rest
   - the **Last-time card**
   - today's Sets as chips, with Warmups tinted; tapping a chip opens an edit sheet with Delete
@@ -283,7 +286,7 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
   - a Warmup toggle, an optional Note field, and a large **Save Set N** button
   - Previous and Next Line, plus **Remove Line** while the Line has no Sets
   - **Circuit with ‹next Line›** or **Split from ‹next Line›**, when there is a next Line
-- **Rounds:** after a **Working** Set on a Line in a Circuit, the logger moves to the next Line of the Circuit, wrapping, that still has room: no Target Sets count, or fewer Working Sets than it. A Line whose count is met drops out of the rounds; the rest go on alone. A Warmup doesn't advance. With no other Line with room, it stays. Any Line can still be picked by hand. Nothing enforces the order, and there is no rest timer.
+- **Rounds:** after a **Working** Set on a Line in a Circuit, the logger moves to the next Line of the Circuit, wrapping, that still has room: no Target Sets count, or fewer Working Sets than the total of its steps. A Line whose count is met drops out of the rounds; the rest go on alone. A Warmup doesn't advance. With no other Line with room, it stays. Any Line can still be picked by hand. Nothing enforces the order, and there is no rest timer.
 - Change-Day and Delete Session are reachable from this screen.
 
 **Last-time card.**
@@ -300,7 +303,7 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
 - **Routine detail:**
   - **Rotation:** numbered Turns with ↑ / ↓ / ✕, the next Turn marked, and "Add a Turn for…" a Day.
   - **Days**, each expandable:
-    - its Lines with ↑ / ↓ / ✕, each with its Target (or Set a Target) and its Cue (or Add a Cue) to tap and edit, and **Circuit with next** or **Split from next**, plus add or create an Exercise by name; a Circuit's Lines are bracketed together and headed "Circuit"
+    - its Lines with ↑ / ↓ / ✕, each with its Target (or Set a Target; **+ Step** and ✕ add and remove steps) and its Cue (or Add a Cue) to tap and edit, and **Circuit with next** or **Split from next**, plus add or create an Exercise by name; a Circuit's Lines are bracketed together and headed "Circuit"
     - Drop from rotation or Put back
     - Duplicate to… a Routine
     - Destroy (refusals explain why and offer Drop)
@@ -333,7 +336,7 @@ The actor is always the owner. Acceptance criteria are the referenced requiremen
 - **DAY-2** I can add, create, reorder, and remove Lines on a Day at any time. *Accept:* past Sessions are unchanged.
 - **DAY-3** I can shape the rotation: add Turns (repeats allowed), reorder, remove, drop a Day, and put it back. *Accept:* §4.3. Additions go to the end.
 - **DAY-4** I can duplicate a Day into this or another Routine.
-- **DAY-5** I can set, change, and clear a Target on a Day's Line. *Accept:* §4.3 Target. Past Sessions keep their copy; the logger shows it and prefills from it (§4.8).
+- **DAY-5** I can set, change, and clear a Target on a Day's Line, in one or more steps (lighter Working Sets, then a heavier one). *Accept:* §4.3 Target. Past Sessions keep their copy; the logger shows it, marks the current step, and prefills from it (§4.8).
 - **DAY-6** I can group adjacent Lines of a Day into a Circuit and split it. *Accept:* §4.3 Circuit. Duplicate copies Circuits; past Sessions keep their copy.
 - **DAY-7** I can write a Cue on a Day's Line saying how to perform it, and see it every time I log that Line. *Accept:* §4.3 Cue. Duplicate copies Cues; past Sessions keep their copy.
 

@@ -165,14 +165,11 @@ export async function removeLine(dayId: number, lineId: number): Promise<Day> {
 }
 
 /**
- * Sets or changes the Line's Target. A blank Weight means none. Refused naming the field:
- * `sets_invalid`, `reps_invalid`, `weight_invalid`.
+ * Sets or changes the Line's Target, in one or more steps. A blank Weight means none. Refused naming
+ * the step (when there are several) and the field: `sets_invalid`, `reps_invalid`, `weight_invalid`,
+ * or `steps_invalid` for no step or too many.
  */
-export async function setTarget(
-  dayId: number,
-  lineId: number,
-  target: { sets: number | null; reps_min: number; reps_max: number; weight: string | null },
-): Promise<Day> {
+export async function setTarget(dayId: number, lineId: number, target: Target): Promise<Day> {
   return expectDay(await request('PUT', `days/${dayId}/lines/${lineId}/target`, target));
 }
 

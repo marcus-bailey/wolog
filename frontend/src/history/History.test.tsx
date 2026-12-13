@@ -85,7 +85,7 @@ it('tapping a Session opens a read-only page of it, with no way to change it the
     {
       id: 11,
       exercise: { id: 9, name: 'Rows', retired: false },
-      target: { sets: 3, reps_min: 8, reps_max: 10, weight: '95' },
+      target: { steps: [{ sets: 3, reps_min: 8, reps_max: 10, weight: '95' }] },
       sets: [
         { id: 12, reps: 10, weight: '45', warmup: true, note: null },
         { id: 13, reps: 8, weight: '95', warmup: false, note: 'grip slipped on the last rep' },
@@ -223,4 +223,21 @@ it('a past Session shows each Line’s Cue', async () => {
   await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
   const lines = within(await screen.findByRole('list', { name: 'Lines' }));
   expect(lines.getByText(/^Squeeze at the top/)).toHaveTextContent('Squeeze at the top slow down');
+});
+
+it('a past Session shows a Target in steps', async () => {
+  const pull = session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' });
+  Object.assign(pull.lines[0]!, {
+    target: {
+      steps: [
+        { sets: 2, reps_min: 12, reps_max: 12, weight: '30' },
+        { sets: 1, reps_min: 6, reps_max: 8, weight: '50' },
+      ],
+    },
+  });
+  fakeTodayApi([ppl()], [pull]);
+  renderHistory();
+  await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
+  const lines = within(await screen.findByRole('list', { name: 'Lines' }));
+  expect(lines.getByText('Target 2 × 12 @ 30, 1 × 6–8 @ 50')).toBeInTheDocument();
 });

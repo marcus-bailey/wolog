@@ -6,7 +6,7 @@ import { getRoutine, type Day } from '../routines/api';
 import { getLastTime, type LastTime, type SavedSet, type Session, type SetValues } from '../sessions/api';
 import { circuitPlaces, nextInRound, roundOf } from '../circuits';
 import { progressOf } from '../progress';
-import { formatTarget, type Target } from '../targets';
+import { formatStep, stepOf, totalSets, type Target } from '../targets';
 import type { Suggestion } from './api';
 
 /**
@@ -108,7 +108,11 @@ function screenLines(logging: Logging): ScreenLine[] {
 
 /** The Lines as the rounds of a Circuit see them. */
 function roundLines(lines: ScreenLine[]) {
-  return lines.map((l) => ({ working: l.sets.filter((s) => !s.warmup).length, sets: l.target?.sets ?? null }));
+  return lines.map((l) => ({ working: workingOf(l.sets), sets: l.target ? totalSets(l.target) : null }));
+}
+
+function workingOf(sets: SavedSet[]): number {
+  return sets.filter((s) => !s.warmup).length;
 }
 
 /**
@@ -125,29 +129,55 @@ function exerciseOfKey(key: string): { id: number } | { name: string } {
 }
 
 /**
- * Prefill of a new Set (spec §4.8): Weight and Reps of the Line's previous Set. Else, with a Target,
- * its fewest Reps, and its Weight or else Last-time's. Else Last-time's first Working Set (or first
- * Set); else empty. The mark and Note are never prefilled.
+ * Prefill of a new Set (spec §4.8). With no Set yet on the Line: with a Target, its first step's
+ * fewest Reps, and its Weight or else Last-time's; else Last-time's first Working Set (or first Set);
+ * else empty. After that, the Line's previous Set, except where the next Working Set starts a later
+ * step of the Target: then that step's fewest Reps, and its Weight or else the previous Set's. The
+ * mark and Note are never prefilled.
  */
 function prefillOf(line: ScreenLine | undefined, last: LastTime | undefined): { weight: string; reps: string } {
   const previous = line?.sets.at(-1);
-  if (previous) return { weight: previous.weight, reps: String(previous.reps) };
   const target = line?.target;
-  if (target) return { weight: target.weight ?? last?.prefill?.weight ?? '', reps: String(target.reps_min) };
+  if (target) {
+    const at = stepOf(target, workingOf(line.sets));
+    const step = target.steps[at.index]!;
+    if (!previous) return { weight: step.weight ?? last?.prefill?.weight ?? '', reps: String(step.reps_min) };
+    if (at.first && at.index > 0) return { weight: step.weight ?? previous.weight, reps: String(step.reps_min) };
+  }
+  if (previous) return { weight: previous.weight, reps: String(previous.reps) };
   if (last?.prefill) return { weight: last.prefill.weight, reps: String(last.prefill.reps) };
   return { weight: '', reps: '' };
 }
 
-/** The Line's Target, with how many Working Sets are saved against its Sets when it has a count. */
+/**
+ * The Line's Target, with how many Working Sets are saved against all its steps when they have a
+ * count. With several steps, the step the next Working Set is in is marked.
+ */
 function TargetLine({ target, sets }: { target: Target; sets: SavedSet[] }) {
-  const working = sets.filter((s) => !s.warmup).length;
+  const working = workingOf(sets);
+  const total = totalSets(target);
+  const current = stepOf(target, working).index;
   return (
     <p className="target">
-      Target {formatTarget(target)}
-      {target.sets !== null && (
+      Target{' '}
+      {target.steps.length === 1
+        ? formatStep(target.steps[0]!)
+        : target.steps.map((step, i) => (
+            <span key={i}>
+              {i > 0 && ', '}
+              {i === current ? (
+                <strong className="current-step" aria-current="step">
+                  {formatStep(step)}
+                </strong>
+              ) : (
+                formatStep(step)
+              )}
+            </span>
+          ))}
+      {total !== null && (
         <span className="quiet">
           {' '}
-          · {working} of {target.sets} Working Sets
+          · {working} of {total} Working Sets
         </span>
       )}
     </p>

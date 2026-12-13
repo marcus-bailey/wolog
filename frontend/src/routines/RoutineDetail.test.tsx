@@ -144,9 +144,15 @@ function fakeApi(exercises: Exercise[] = [], days: Day[] = [], rotation?: Turn[]
       const day = state.days.find((d) => d.id === Number(targeted[1]))!;
       const line = day.lines.find((l) => l.id === Number(targeted[2]))!;
       if (method === 'DELETE') line.target = null;
-      else if ((body.reps_max as number) < (body.reps_min as number)) {
-        return json(422, { code: 'reps_invalid', message: 'The most Reps can’t be fewer than the fewest, like 8–10.' });
-      } else line.target = body as unknown as Line['target'];
+      else {
+        const steps = (body as unknown as NonNullable<Line['target']>).steps;
+        const bad = steps.findIndex((step) => step.reps_max < step.reps_min);
+        if (bad >= 0) {
+          const where = steps.length > 1 ? `Step ${bad + 1}: ` : '';
+          return json(422, { code: 'reps_invalid', message: `${where}The most Reps can’t be fewer than the fewest, like 8–10.` });
+        }
+        line.target = { steps };
+      }
       return json(200, day);
     }
     const m = /^days\/(\d+)(\/lines)?(?:\/(\d+))?$/.exec(path);
@@ -700,7 +706,7 @@ it('sets, changes and clears a Line’s Target', async () => {
     '/wolog/api/days/10/lines/20/target',
     expect.objectContaining({
       method: 'PUT',
-      body: JSON.stringify({ sets: 3, reps_min: 8, reps_max: 10, weight: '135' }),
+      body: JSON.stringify({ steps: [{ sets: 3, reps_min: 8, reps_max: 10, weight: '135' }] }),
     }),
   );
 
@@ -714,7 +720,7 @@ it('sets, changes and clears a Line’s Target', async () => {
   await userEvent.clear(again.getByLabelText('Weight'));
   await userEvent.click(again.getByRole('button', { name: 'Save Target' }));
   await screen.findByRole('button', { name: 'Change the Target of Bench Press (Line 1)' });
-  expect(state.days[0]!.lines[0]!.target).toEqual({ sets: null, reps_min: 8, reps_max: 8, weight: null });
+  expect(state.days[0]!.lines[0]!.target).toEqual({ steps: [{ sets: null, reps_min: 8, reps_max: 8, weight: null }] });
   expect(screen.getByRole('button', { name: /Target of Bench Press/ })).toHaveTextContent(/^Target 8$/);
 
   await userEvent.click(screen.getByRole('button', { name: 'Change the Target of Bench Press (Line 1)' }));
@@ -892,4 +898,74 @@ it('a refused Cue says why and keeps the form open', async () => {
   await userEvent.click(form.getByRole('button', { name: 'Save Cue' }));
   expect(await screen.findByText('A Cue can be at most 1000 characters.')).toBeInTheDocument();
   expect(screen.getByRole('form', { name: 'Cue of Bench Press (Line 1)' })).toBeInTheDocument();
+});
+
+it('a Target can have several steps, added with + Step and removed with ✕', async () => {
+  const { fetch, state } = fakeApi([bench], [{ id: 10, name: 'Push', lines: [{ id: 20, exercise: bench }] }]);
+  renderDetail();
+  await expand('Push');
+  await userEvent.click(screen.getByRole('button', { name: 'Set the Target of Bench Press (Line 1)' }));
+  const form = within(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' }));
+  // One step has no heading and no ✕.
+  expect(form.queryByRole('group', { name: 'Step 1' })).not.toBeInTheDocument();
+  expect(form.queryByRole('button', { name: /^Remove step/ })).not.toBeInTheDocument();
+
+  await userEvent.type(form.getByLabelText('Sets'), '2');
+  await userEvent.type(form.getByLabelText('Reps'), '12');
+  await userEvent.type(form.getByLabelText('Weight'), '30');
+  await userEvent.click(form.getByRole('button', { name: '+ Step' }));
+  await userEvent.click(form.getByRole('button', { name: '+ Step' }));
+  const step = (n: number) => within(form.getByRole('group', { name: `Step ${n}` }));
+  expect(step(1).getByLabelText('Weight')).toHaveValue('30');
+  await userEvent.type(step(2).getByLabelText('Sets'), '9');
+  await userEvent.click(form.getByRole('button', { name: 'Remove step 2' }));
+  await userEvent.type(step(2).getByLabelText('Sets'), '1');
+  await userEvent.type(step(2).getByLabelText('Reps'), '6');
+  await userEvent.type(step(2).getByLabelText('to'), '8');
+  await userEvent.type(step(2).getByLabelText('Weight'), '50');
+  await userEvent.click(form.getByRole('button', { name: 'Save Target' }));
+
+  expect(await screen.findByRole('button', { name: 'Change the Target of Bench Press (Line 1)' })).toHaveTextContent(
+    'Target 2 × 12 @ 30, 1 × 6–8 @ 50',
+  );
+  expect(fetch).toHaveBeenCalledWith(
+    '/wolog/api/days/10/lines/20/target',
+    expect.objectContaining({
+      body: JSON.stringify({
+        steps: [
+          { sets: 2, reps_min: 12, reps_max: 12, weight: '30' },
+          { sets: 1, reps_min: 6, reps_max: 8, weight: '50' },
+        ],
+      }),
+    }),
+  );
+
+  // It opens again with both steps; removing one leaves a plain Target.
+  await userEvent.click(screen.getByRole('button', { name: 'Change the Target of Bench Press (Line 1)' }));
+  const again = within(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' }));
+  expect(within(again.getByRole('group', { name: 'Step 2' })).getByLabelText('to')).toHaveValue('8');
+  await userEvent.click(again.getByRole('button', { name: 'Remove step 1' }));
+  expect(again.queryByRole('group', { name: 'Step 1' })).not.toBeInTheDocument();
+  await userEvent.click(again.getByRole('button', { name: 'Save Target' }));
+  await screen.findByRole('button', { name: 'Change the Target of Bench Press (Line 1)' });
+  expect(state.days[0]!.lines[0]!.target).toEqual({ steps: [{ sets: 1, reps_min: 6, reps_max: 8, weight: '50' }] });
+});
+
+it('a step with no Reps, or a refused step, is named', async () => {
+  fakeApi([bench], [{ id: 10, name: 'Push', lines: [{ id: 20, exercise: bench }] }]);
+  renderDetail();
+  await expand('Push');
+  await userEvent.click(screen.getByRole('button', { name: 'Set the Target of Bench Press (Line 1)' }));
+  const form = within(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' }));
+  await userEvent.type(form.getByLabelText('Sets'), '2');
+  await userEvent.type(form.getByLabelText('Reps'), '12');
+  await userEvent.click(form.getByRole('button', { name: '+ Step' }));
+  await userEvent.click(form.getByRole('button', { name: 'Save Target' }));
+  expect(form.getByRole('alert')).toHaveTextContent('Step 2 needs Reps.');
+
+  const step2 = within(form.getByRole('group', { name: 'Step 2' }));
+  await userEvent.type(step2.getByLabelText('Reps'), '8');
+  await userEvent.type(step2.getByLabelText('to'), '6');
+  await userEvent.click(form.getByRole('button', { name: 'Save Target' }));
+  expect(await screen.findByText('Step 2: The most Reps can’t be fewer than the fewest, like 8–10.')).toBeInTheDocument();
 });
