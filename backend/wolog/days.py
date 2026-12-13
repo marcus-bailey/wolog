@@ -23,8 +23,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from wolog import circuits, exercises, names, targets
+from wolog import circuits, cues, exercises, names, targets
 from wolog.circuits import CircuitColumn
+from wolog.cues import CueColumn, CueIn
 from wolog.db import MAX_ID, Base, get_session
 from wolog.exercises import Exercise, ExerciseOut
 from wolog.pins import cursor, next_index
@@ -46,13 +47,14 @@ class Day(Base):
     name: Mapped[str]
 
 
-class DayLine(TargetColumns, CircuitColumn, Base):
+class DayLine(TargetColumns, CircuitColumn, CueColumn, Base):
     __tablename__ = "day_line"
     __table_args__ = (
         CheckConstraint("position >= 0", name="day_line_position_not_negative"),
         UniqueConstraint("day_id", "position", name="day_line_position_key", deferrable=True, initially="DEFERRED"),
         Index("day_line_exercise", "exercise_id"),
         CheckConstraint("position > 0 or not joined", name="day_line_first_not_joined"),
+        CheckConstraint("cue <> '' and char_length(cue) <= 1000", name="day_line_cue_shape"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -106,6 +108,8 @@ class LineOut(BaseModel):
     target: TargetOut | None
     joined: bool
     """In the same Circuit as the Line before it."""
+    cue: str | None
+    """How to perform the Line, or null."""
 
 
 class DayOut(BaseModel):
@@ -143,7 +147,13 @@ def _day_out(db: Session, day: Day) -> DayOut:
         id=day.id,
         name=day.name,
         lines=[
-            LineOut(id=line.id, exercise=exercises.exercise_out(e), target=targets.out(line), joined=line.joined)
+            LineOut(
+                id=line.id,
+                exercise=exercises.exercise_out(e),
+                target=targets.out(line),
+                joined=line.joined,
+                cue=line.cue,
+            )
             for line, e in rows
         ],
     )
@@ -331,5 +341,24 @@ def clear_target(day_id: int, line_id: int, db: DbSession) -> DayOut:
     """Clear the Line's Target."""
     day = _get_day(db, day_id)
     targets.write(_line_of(db, day, line_id), None)
+    db.flush()
+    return _day_out(db, day)
+
+
+@router.put("/api/days/{day_id}/lines/{line_id}/cue", responses=documented(404, 422))
+def set_cue(day_id: int, line_id: int, body: CueIn, db: DbSession) -> DayOut:
+    """Set or change the Line's Cue; blank clears it. Sessions already logged keep the Cue they were
+    copied with."""
+    day = _get_day(db, day_id)
+    _line_of(db, day, line_id).cue = cues.valid(body.text)
+    db.flush()
+    return _day_out(db, day)
+
+
+@router.delete("/api/days/{day_id}/lines/{line_id}/cue", responses=documented(404, 422))
+def clear_cue(day_id: int, line_id: int, db: DbSession) -> DayOut:
+    """Clear the Line's Cue."""
+    day = _get_day(db, day_id)
+    _line_of(db, day, line_id).cue = None
     db.flush()
     return _day_out(db, day)

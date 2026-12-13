@@ -19,6 +19,8 @@ export interface FakeRoutine {
   targets?: Record<string, (Target | null)[]>;
   /** Each Day's Lines' `joined` (in the same Circuit as the Line before), by Day name; missing means none. */
   circuits?: Record<string, boolean[]>;
+  /** Each Day's Lines' Cues, by Day name, in the order of its Lines; missing means none. */
+  cues?: Record<string, (string | null)[]>;
   /** Days of the Routine with no Turn; their ids are 100 × Routine id + 50 + index. */
   offRotation?: string[];
 }
@@ -43,6 +45,7 @@ interface FakeSession {
     exercise: { id: number; name: string; retired: boolean };
     target?: Target | null;
     joined?: boolean;
+    cue?: string | null;
     sets: FakeSet[];
   }[];
 }
@@ -81,6 +84,7 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
       exercise: exercise(name),
       target: routine.targets?.[day.name]?.[j] ?? null,
       joined: routine.circuits?.[day.name]?.[j] ?? false,
+      cue: routine.cues?.[day.name]?.[j] ?? null,
     }));
   };
   const dayLines = (r: FakeRoutine, i: number) => linesOf(turnId(r, i));
@@ -247,6 +251,7 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
             id: nextId++,
             exercise: l.name !== undefined ? exercise(l.name) : from!.exercise,
             target: from?.target ?? null,
+            cue: from?.cue ?? null,
             joined: l.joined ?? (i > 0 && kept[i] !== null && kept[i] === kept[i - 1]),
             sets: withIds(l.sets),
           };

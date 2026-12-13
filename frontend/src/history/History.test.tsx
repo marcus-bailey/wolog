@@ -214,3 +214,13 @@ it('a past Session brackets the Lines of each Circuit', async () => {
   expect(items.map((li) => li.className)).toEqual(['', 'in-circuit circuit-start', 'in-circuit circuit-end']);
   expect(items[1]).toHaveTextContent(/^Circuit/);
 });
+
+it('a past Session shows each Line’s Cue', async () => {
+  const pull = session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' });
+  Object.assign(pull.lines[0]!, { cue: 'Squeeze at the top\nslow down' });
+  fakeTodayApi([ppl()], [pull]);
+  renderHistory();
+  await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
+  const lines = within(await screen.findByRole('list', { name: 'Lines' }));
+  expect(lines.getByText(/^Squeeze at the top/)).toHaveTextContent('Squeeze at the top slow down');
+});

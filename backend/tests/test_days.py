@@ -213,7 +213,7 @@ def test_a_line_of_an_exercise_retired_later_stays(client: TestClient) -> None:
     client.patch(f"/api/exercises/{squat['exercise']['id']}", json={"retired": True})
     lines = detail(client, ppl)["days"][0]["lines"]
     retired = {**squat["exercise"], "retired": True}
-    assert lines == [{"id": squat["id"], "exercise": retired, "target": None, "joined": False}]
+    assert lines == [{"id": squat["id"], "exercise": retired, "target": None, "joined": False, "cue": None}]
 
 
 def test_the_same_exercise_may_be_on_several_lines(client: TestClient) -> None:
@@ -385,4 +385,6 @@ def test_the_schema_lists_only_the_refusals_each_route_can_give(client: TestClie
         ("delete", "/api/days/{day_id}/lines/{line_id}"): ["404", "422"],
         ("put", "/api/days/{day_id}/lines/{line_id}/target"): ["404", "422"],
         ("delete", "/api/days/{day_id}/lines/{line_id}/target"): ["404", "422"],
+        ("put", "/api/days/{day_id}/lines/{line_id}/cue"): ["404", "422"],
+        ("delete", "/api/days/{day_id}/lines/{line_id}/cue"): ["404", "422"],
     }

@@ -62,6 +62,8 @@ interface ScreenLine {
   target: Target | null;
   /** In the same Circuit as the Line before it. */
   joined: boolean;
+  /** How to perform the Line: its Day Line's, before the first Set; the Session Line's copy after. */
+  cue: string | null;
   sets: SavedSet[];
 }
 
@@ -70,6 +72,7 @@ const normalised = (name: string) => name.trim().replace(/\s+/g, ' ');
 function screenLines(logging: Logging): ScreenLine[] {
   if (logging.kind === 'draft') {
     const targets = new Map(logging.day.lines.map((l) => [l.id, l.target]));
+    const cues = new Map(logging.day.lines.map((l) => [l.id, l.cue]));
     return logging.lines.map((l) =>
       'name' in l
         ? {
@@ -78,6 +81,7 @@ function screenLines(logging: Logging): ScreenLine[] {
             exercise: { name: normalised(l.name) },
             target: null,
             joined: l.joined,
+            cue: null,
             sets: [],
           }
         : {
@@ -86,6 +90,7 @@ function screenLines(logging: Logging): ScreenLine[] {
             exercise: { id: l.exercise.id },
             target: targets.get(l.dayLineId) ?? null,
             joined: l.joined,
+            cue: cues.get(l.dayLineId) ?? null,
             sets: [],
           },
     );
@@ -96,6 +101,7 @@ function screenLines(logging: Logging): ScreenLine[] {
     exercise: { id: l.exercise.id },
     target: l.target,
     joined: l.joined,
+    cue: l.cue,
     sets: l.sets,
   }));
 }
@@ -145,6 +151,20 @@ function TargetLine({ target, sets }: { target: Target; sets: SavedSet[] }) {
         </span>
       )}
     </p>
+  );
+}
+
+/**
+ * The Line's Cue: how to perform it. Cut to a few lines, so the screen keeps its shape; tapping it
+ * shows the rest, and tapping again cuts it again.
+ */
+function CueText({ cue }: { cue: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" className={open ? 'cue' : 'cue clamped'} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="visually-hidden">Cue: </span>
+      {cue}
+    </button>
   );
 }
 
@@ -474,9 +494,10 @@ function AddLine({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (name: strin
  * them, the logger goes on to the next Line of the round with room (see `nextInRound`); a Warmup
  * stays. Circuit with / Split from the next Line joins or splits them.
  *
- * Above the inputs, the Last-time card of the Line's Exercise. Weight and Reps are prefilled per
- * §4.8 until typed over: after a save that is the Set just saved; on another Line, its own previous
- * Set or Last-time. The mark resets to Working and the Note to blank.
+ * Under the Target, the Line's Cue, cut short until tapped. Above the inputs, the Last-time card of
+ * the Line's Exercise. Weight and Reps are prefilled per §4.8 until typed over: after a save that is
+ * the Set just saved; on another Line, its own previous Set or Last-time. The mark resets to Working
+ * and the Note to blank.
  */
 export function Logger({
   logging,
@@ -661,6 +682,7 @@ export function Logger({
             </p>
           )}
           {line.target && <TargetLine target={line.target} sets={line.sets} />}
+          {line.cue && <CueText key={line.key} cue={line.cue} />}
 
           <LastTimeCard key={lastKey} last={last ?? undefined} failed={last === null} on={date} today={today} />
 

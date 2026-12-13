@@ -28,6 +28,8 @@ const routine = (): FakeRoutine => ({
   targets: { [LONG_DAY]: [{ sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' }] },
   // Rows and Face Pulls are a Circuit, so the strip and Routine detail show one.
   circuits: { [LONG_DAY]: [false, false, true, false] },
+  // A long Cue on the first Line: cut short in the logger, wrapping in Routine detail.
+  cues: { [LONG_DAY]: [`${LONG_EXERCISE} ${LONG_DAY}: 6–8 reps, rest 3s, 3–4 reps, rest 3s, 1–2 reps. `.repeat(4)] },
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -84,6 +86,14 @@ describe.each([320, 390])('at %ipx wide', (width) => {
     const logger = within(await screen.findByRole('region', { name: 'Logger' }));
     expectFits();
 
+    // The long Cue stays three lines tall until tapped, then shows it all, still inside the screen.
+    const cue = logger.getByRole('button', { name: /^Cue:/ });
+    const cut = cue.getBoundingClientRect().height;
+    await userEvent.click(cue);
+    expect(cue.getBoundingClientRect().height).toBeGreaterThan(cut);
+    expectFits();
+    await userEvent.click(cue);
+
     // A long Line name ends in … on its chip, inside the pill, and its Set count still shows.
     const chip = logger.getByRole('button', { name: `${LONG_EXERCISE} 0` });
     const name = chip.querySelector('.chip-name')!;
@@ -136,6 +146,10 @@ describe.each([320, 390])('at %ipx wide', (width) => {
     await userEvent.click(screen.getByRole('button', { name: `Change the Target of ${LONG_EXERCISE} (Line 1)` }));
     await screen.findByRole('form', { name: `Target of ${LONG_EXERCISE} (Line 1)` });
     expectFits();
+
+    await userEvent.click(screen.getByRole('button', { name: `Change the Cue of ${LONG_EXERCISE} (Line 1)` }));
+    await screen.findByRole('form', { name: `Cue of ${LONG_EXERCISE} (Line 1)` });
+    expectFits();
   });
 
   it('the Exercise library fits', async () => {
@@ -182,6 +196,7 @@ describe.each([320, 390])('at %ipx wide', (width) => {
               id: 2,
               exercise: { id: 1, name: LONG_EXERCISE, retired: false },
               target: { sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' },
+              cue: `${LONG_EXERCISE}: 6–8 reps, rest 3s, 3–4 reps, rest 3s, 1–2 reps`,
               sets: [
                 { id: 3, reps: 120, weight: '1225.5', warmup: true, note: null },
                 { id: 4, reps: 12, weight: '1225.5', warmup: false, note: `${LONG_EXERCISE}${LONG_DAY} felt heavy today` },

@@ -65,8 +65,12 @@ The default mark on a Set.
 _Avoid_: work set (as a second kind of thing), top set (as a kind)
 
 **Note**:
-Optional free text on a Set for how that Set was performed.
+Optional free text on a Set for how that Set was performed. A record, unlike a Cue, which is a plan.
 _Avoid_: comment, memo, RPE (as the Note)
+
+**Cue**:
+Optional free text on a Line saying how to perform it, such as a rest-pause protocol. A Day Line's Cue is copied onto the Session Line with the Snapshot, and shown every time that Line is logged. A Cue is a plan, not a record; nothing checks Sets against it.
+_Avoid_: instructions, note, comment (as the Cue)
 
 **Weight**:
 The load on a Set, in pounds. A non-negative number; fractions are allowed. Zero means no added load. The number is what was typed; the product does not add a bar, a bodyweight, or a negative (assisted) load.
@@ -81,5 +85,5 @@ The Sets of an Exercise from the most recent earlier Session that has any, acros
 _Avoid_: previous workout, PR, best (as last-time)
 
 **Snapshot**:
-The copy of a Day's Lines, with their Targets and Circuits, taken when the first Set of a Session is saved. After that the Session has one list of Lines; later Day edits do not change it. Snapshot is that copy-on-create, not a second stored planned list.
+The copy of a Day's Lines, with their Targets, Circuits and Cues, taken when the first Set of a Session is saved. After that the Session has one list of Lines; later Day edits do not change it. Snapshot is that copy-on-create, not a second stored planned list.
 _Avoid_: Template, live link
