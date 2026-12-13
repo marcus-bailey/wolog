@@ -88,8 +88,8 @@ it('the first Set creates the Session from the Day’s Lines, pinning the sugges
     turn_id: 100,
     day_lines: [1000, 1001],
     lines: [
-      { day_line_id: 1000, sets: [{ reps: 8, weight: '45', warmup: true, note: 'felt easy' }] },
-      { day_line_id: 1001, sets: [] },
+      { day_line_id: 1000, joined: false, sets: [{ reps: 8, weight: '45', warmup: true, note: 'felt easy' }] },
+      { day_line_id: 1001, joined: false, sets: [] },
     ],
   });
   expect(sessions).toHaveLength(1);
@@ -275,7 +275,9 @@ it('a Day with no Lines says so, and + Line adds one before the first Set', asyn
   await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
   await logger.findByRole('button', { name: 'Save Set 2' });
   const body = JSON.parse(writes(fetch)[0]![1]!.body as string) as { lines: unknown[] };
-  expect(body.lines).toEqual([{ name: '  Goblet   Squat ', sets: [{ reps: 10, weight: '50', warmup: false, note: null }] }]);
+  expect(body.lines).toEqual([
+    { name: '  Goblet   Squat ', joined: false, sets: [{ reps: 10, weight: '50', warmup: false, note: null }] },
+  ]);
 });
 
 // Editing a Session (#21)
@@ -397,7 +399,7 @@ it('+ Line attaches or creates an Exercise as a new Line at the end, and opens i
   expect(strip.getAllByRole('button')[2]).toHaveAttribute('aria-current', 'true');
   expect(logger.queryByLabelText('Exercise')).not.toBeInTheDocument();
   const { body } = lastWrite(fake.fetch);
-  expect(body.lines.at(-1)).toEqual({ name: 'bench press', sets: [] });
+  expect(body.lines.at(-1)).toEqual({ name: 'bench press', sets: [], joined: false });
 });
 
 it('+ Line refuses a Retired Exercise and keeps the name typed', async () => {
@@ -436,7 +438,9 @@ it('before the first Set, removed Lines are left out of the new Session', async 
   await logger.findByRole('button', { name: 'Save Set 2' });
   const body = JSON.parse(writes(fetch)[0]![1]!.body as string) as { day_lines: number[]; lines: unknown[] };
   expect(body.day_lines).toEqual([1000, 1001]);
-  expect(body.lines).toEqual([{ day_line_id: 1001, sets: [{ reps: 10, weight: '0', warmup: false, note: null }] }]);
+  expect(body.lines).toEqual([
+    { day_line_id: 1001, joined: false, sets: [{ reps: 10, weight: '0', warmup: false, note: null }] },
+  ]);
 });
 
 it('Delete Session asks first, then erases it and goes back to Up next', async () => {
@@ -992,3 +996,137 @@ it('a Target with no Weight takes the Weight from Last-time, or leaves it empty'
   expect(logger.getByLabelText('Reps')).toHaveValue('12');
 });
 
+
+/** Arms: Squat, then a Circuit of Pushdown (3 Sets), Curl (4 Sets) and Lateral raise (no Sets count). */
+const arms = (): FakeRoutine => ({
+  id: 1,
+  name: 'Upper',
+  engaged: true,
+  turns: ['Arms'],
+  skips: [],
+  lines: { Arms: ['Squat', 'Pushdown', 'Curl', 'Lateral raise'] },
+  targets: {
+    Arms: [
+      null,
+      { sets: 3, reps_min: 10, reps_max: 10, weight: '50' },
+      { sets: 4, reps_min: 10, reps_max: 10, weight: '30' },
+      { sets: null, reps_min: 12, reps_max: 12, weight: '15' },
+    ],
+  },
+  circuits: { Arms: [false, false, true, true] },
+});
+
+async function startArms() {
+  renderToday();
+  await userEvent.click(await screen.findByRole('button', { name: 'Start Arms' }));
+  return within(await screen.findByRole('region', { name: 'Logger' }));
+}
+
+const heading = (logger: ReturnType<typeof within>) => logger.getByRole('heading', { level: 3 }).textContent;
+
+it('a Circuit’s Lines are marked in the strip, and its Lines show the round', async () => {
+  fakeTodayApi([arms()]);
+  const logger = await startArms();
+
+  const strip = within(logger.getByRole('navigation', { name: 'Lines' }));
+  expect(strip.getAllByRole('button').map((b) => b.className)).toEqual([
+    'chip',
+    'chip in-circuit circuit-start',
+    'chip in-circuit circuit-middle',
+    'chip in-circuit circuit-end',
+    'chip add',
+  ]);
+  expect(logger.queryByText(/^Circuit · Round/)).not.toBeInTheDocument();
+  await userEvent.click(strip.getByRole('button', { name: /^Pushdown/ }));
+  expect(logger.getByText(/^Circuit · Round/)).toHaveTextContent('Circuit · Round 1 of 4');
+});
+
+it('in a Circuit, a Working Set goes on to the next Line with room, wrapping; a Warmup stays', async () => {
+  const { sessions } = fakeTodayApi([arms()]);
+  const logger = await startArms();
+  const strip = within(logger.getByRole('navigation', { name: 'Lines' }));
+  await userEvent.click(strip.getByRole('button', { name: /^Pushdown/ }));
+  const saved = () => sessions[0]?.lines.reduce((n, l) => n + l.sets.length, 0) ?? 0;
+
+  await fill(logger, '50', '10');
+  await userEvent.click(logger.getByRole('button', { name: 'Working' }));
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await logger.findByRole('button', { name: 'Save Set 2' });
+  expect(heading(logger)).toBe('Pushdown'); // a Warmup doesn't advance
+  expect(sessions[0]!.lines.map((l) => l.joined)).toEqual([false, false, true, true]);
+
+  const save = async (set: number) => {
+    const before = saved();
+    await userEvent.click(logger.getByRole('button', { name: `Save Set ${set}` }));
+    await waitFor(() => expect(saved()).toBe(before + 1));
+    await waitFor(() => expect(logger.getByRole('button', { name: /^Save Set/ })).toBeEnabled());
+  };
+  await save(2);
+  expect(heading(logger)).toBe('Curl');
+  await save(1);
+  expect(heading(logger)).toBe('Lateral raise');
+  await save(1);
+  expect(heading(logger)).toBe('Pushdown');
+  expect(logger.getByText(/^Circuit · Round/)).toHaveTextContent('Round 2 of 4');
+
+  // Round 2 and 3; then Pushdown (3 Working Sets) is full and drops out.
+  for (const [line, set] of [['Pushdown', 3], ['Curl', 2], ['Lateral raise', 2], ['Pushdown', 4], ['Curl', 3]] as const) {
+    expect(heading(logger)).toBe(line);
+    await save(set);
+  }
+  expect(heading(logger)).toBe('Lateral raise');
+  await save(3);
+  expect(heading(logger)).toBe('Curl');
+});
+
+it('a Line can still be picked by hand out of the round', async () => {
+  fakeTodayApi([arms()]);
+  const logger = await startArms();
+  const strip = within(logger.getByRole('navigation', { name: 'Lines' }));
+  await userEvent.click(strip.getByRole('button', { name: /^Lateral raise/ }));
+  await fill(logger, '15', '12');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await waitFor(() => expect(heading(logger)).toBe('Pushdown'));
+  await userEvent.click(strip.getByRole('button', { name: /^Squat/ }));
+  await fill(logger, '225', '5');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await logger.findByRole('button', { name: 'Save Set 2' });
+  expect(heading(logger)).toBe('Squat'); // in no Circuit: it stays
+});
+
+it('Circuits can be made and split before the first Set and on a Session, never touching the Day', async () => {
+  const { fetch, sessions, routines } = fakeTodayApi([arms()]);
+  const logger = await startArms();
+
+  // Before the first Set: Squat joins Pushdown's Circuit, and the first save sends it.
+  await userEvent.click(logger.getByRole('button', { name: 'Circuit with Pushdown' }));
+  expect(logger.getByText(/^Circuit · Round/)).toBeInTheDocument();
+  await fill(logger, '225', '5');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await waitFor(() => expect(heading(logger)).toBe('Pushdown'));
+  const first = JSON.parse(writes(fetch)[0]![1]!.body as string) as { lines: { joined: boolean }[] };
+  expect(first.lines.map((l) => l.joined)).toEqual([false, true, true, true]);
+
+  // On the Session: split Curl from Lateral raise.
+  const strip = within(logger.getByRole('navigation', { name: 'Lines' }));
+  await userEvent.click(strip.getByRole('button', { name: /^Curl/ }));
+  await userEvent.click(logger.getByRole('button', { name: 'Split from Lateral raise' }));
+  await logger.findByRole('button', { name: 'Circuit with Lateral raise' });
+  expect(lastWrite(fetch).body.lines.map((l) => (l as { joined?: boolean }).joined)).toEqual([false, true, true, false]);
+  expect(sessions[0]!.lines.map((l) => l.joined)).toEqual([false, true, true, false]);
+  expect(routines[0]!.circuits!.Arms).toEqual([false, false, true, true]);
+});
+
+it('removing a Line closes the gap in its Circuit', async () => {
+  const { fetch } = fakeTodayApi([arms()]);
+  const logger = await startArms();
+  const strip = within(logger.getByRole('navigation', { name: 'Lines' }));
+  await userEvent.click(strip.getByRole('button', { name: /^Curl/ }));
+  await userEvent.click(logger.getByRole('button', { name: 'Remove Line' }));
+  await userEvent.click(strip.getByRole('button', { name: /^Pushdown/ }));
+  await fill(logger, '50', '10');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await waitFor(() => expect(heading(logger)).toBe('Lateral raise'));
+  const first = JSON.parse(writes(fetch)[0]![1]!.body as string) as { lines: { joined: boolean }[] };
+  expect(first.lines.map((l) => l.joined)).toEqual([false, false, true]);
+});

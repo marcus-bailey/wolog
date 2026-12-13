@@ -730,3 +730,54 @@ button.notes-toggle {
   font-size: 0.875rem;
   color: var(--muted);
 }
+
+/* Circuits (#57): the Lines of a Circuit are bracketed together by a rule down their left side. */
+.in-circuit {
+  padding-left: 0.625rem;
+  border-left: 3px solid var(--accent);
+}
+.in-circuit.circuit-start {
+  margin-top: 0.25rem;
+  border-top-left-radius: 6px;
+}
+.in-circuit.circuit-end {
+  margin-bottom: 0.25rem;
+  border-bottom-left-radius: 6px;
+}
+.circuit-tag {
+  display: block;
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+/* Join the next Line in a Circuit, or split from it: under the Target link, quieter. */
+button.circuit-link {
+  display: block;
+  min-height: 40px;
+  padding: 0;
+  font-weight: 400;
+  color: var(--muted);
+  background: transparent;
+  text-align: left;
+}
+/* In the logger's Line strip, a Circuit's chips share an accent underline. Relative, so the hidden
+   "(in a Circuit)" stays inside the strip's sideways scroll. */
+.line-strip button.chip.in-circuit {
+  position: relative;
+  padding-left: 0.875rem;
+  border-left: 1px solid var(--line);
+  box-shadow: inset 0 -3px 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.line-strip button.chip.in-circuit[aria-current='true'] {
+  border-left-color: var(--accent);
+}
+p.round {
+  margin: 0 0 0.25rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+.line-strip button.chip.in-circuit.circuit-start,
+.line-strip button.chip.in-circuit.circuit-end {
+  margin: 0;
+  border-radius: 999px;
+}

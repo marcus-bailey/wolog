@@ -212,7 +212,8 @@ def test_a_line_of_an_exercise_retired_later_stays(client: TestClient) -> None:
     squat = add_line(client, legs["id"], "Squat").json()["lines"][0]
     client.patch(f"/api/exercises/{squat['exercise']['id']}", json={"retired": True})
     lines = detail(client, ppl)["days"][0]["lines"]
-    assert lines == [{"id": squat["id"], "exercise": {**squat["exercise"], "retired": True}, "target": None}]
+    retired = {**squat["exercise"], "retired": True}
+    assert lines == [{"id": squat["id"], "exercise": retired, "target": None, "joined": False}]
 
 
 def test_the_same_exercise_may_be_on_several_lines(client: TestClient) -> None:

@@ -26,6 +26,7 @@ import {
   type RoutineDetail as Detail,
 } from './api';
 import { useRoutines } from './RoutinesContext';
+import { circuitPlaces, moveLine } from '../circuits';
 import { formatTarget } from '../targets';
 
 /**
@@ -491,11 +492,32 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
     });
   };
 
+  /** Move a Line one place: it joins a Circuit it lands inside and leaves one it moves out of. */
   function move(index: number, by: -1 | 1) {
-    const ids = day.lines.map((l) => l.id);
-    ids.splice(index + by, 0, ...ids.splice(index, 1));
-    void act(async () => onChanged(await reorderLines(day.id, ids)));
+    const moved = moveLine(
+      day.lines.map((l) => l.joined),
+      index,
+      by,
+    );
+    const ids = moved.order.map((i) => day.lines[i]!.id);
+    void act(async () => onChanged(await reorderLines(day.id, ids, moved.joined)));
   }
+
+  /** Join Line `index` and the next one in a Circuit, or split them apart. */
+  function link(index: number, join: boolean) {
+    const joined = day.lines.map((l, i) => (i === index + 1 ? join : l.joined));
+    void act(async () =>
+      onChanged(
+        await reorderLines(
+          day.id,
+          day.lines.map((l) => l.id),
+          joined,
+        ),
+      ),
+    );
+  }
+
+  const places = circuitPlaces(day.lines.map((l) => l.joined));
 
   const count = day.lines.length === 1 ? '1 Line' : `${day.lines.length} Lines`;
 
@@ -524,9 +546,12 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
             <ol className="lines" aria-label={`Lines of ${day.name}`}>
               {day.lines.map((line, i) => {
                 const label = `${line.exercise.name} (Line ${i + 1})`;
+                const next = day.lines[i + 1];
+                const place = places[i];
                 return (
-                  <li key={line.id} className="line">
+                  <li key={line.id} className={place ? `line in-circuit circuit-${place}` : 'line'}>
                     <div className="line-main">
+                      {place === 'start' && <span className="eyebrow circuit-tag">Circuit</span>}
                       <span className="name">
                         {line.exercise.name}
                         {line.exercise.retired && <span className="quiet"> · Retired</span>}
@@ -541,6 +566,21 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                       >
                         {line.target ? `Target ${formatTarget(line.target)}` : 'Set a Target'}
                       </button>
+                      {next && (
+                        <button
+                          type="button"
+                          className="circuit-link"
+                          aria-label={
+                            next.joined
+                              ? `Split ${label} from ${next.exercise.name} (Line ${i + 2})`
+                              : `Join ${label} and ${next.exercise.name} (Line ${i + 2}) in a Circuit`
+                          }
+                          disabled={busy}
+                          onClick={() => link(i, !next.joined)}
+                        >
+                          {next.joined ? 'Split from next' : 'Circuit with next'}
+                        </button>
+                      )}
                     </div>
                     <button
                       type="button"

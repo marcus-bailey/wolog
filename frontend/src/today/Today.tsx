@@ -13,6 +13,7 @@ import {
   type Session,
   type SetValues,
 } from '../sessions/api';
+import { keepCircuits } from '../circuits';
 import { getUpNext, skip, undoSkip, type UpNext } from './api';
 import { Logger, type LoggerActions, type Logging } from './Logger';
 
@@ -36,13 +37,23 @@ interface PickedDay {
 async function draftOn(next: UpNext, on: string, picked: PickedDay | null = null): Promise<Logging | null> {
   if (!next.routine || !next.suggestion) return null;
   const day = await getDay(picked?.id ?? next.suggestion.day_id);
-  const lines = day.lines.map((l) => ({ key: `d${l.id}`, dayLineId: l.id, exercise: l.exercise }));
+  const lines = day.lines.map((l) => ({ key: `d${l.id}`, dayLineId: l.id, exercise: l.exercise, joined: l.joined }));
   return { kind: 'draft', routine: next.routine, suggestion: next.suggestion, day, date: on, lines };
 }
 
-/** The Session's Lines and Sets as a post-state to change. */
-function postState(session: Session): (LineWrite & { sets: SetValues[] })[] {
-  return session.lines.map((l) => ({ id: l.id, sets: [...l.sets] }));
+/** The Session's Lines, Sets and Circuits as a post-state to change. */
+function postState(session: Session): (LineWrite & { sets: SetValues[]; joined: boolean })[] {
+  return session.lines.map((l) => ({ id: l.id, sets: [...l.sets], joined: l.joined }));
+}
+
+/** The Lines without Line `index`: the Lines around it keep their Circuit, and a lone Line has none. */
+function withoutLine<T extends { joined: boolean }>(lines: T[], index: number): T[] {
+  const rest = lines.filter((_, i) => i !== index);
+  const joined = keepCircuits(
+    lines.map((l) => l.joined),
+    lines.map((_, i) => i).filter((i) => i !== index),
+  );
+  return rest.map((l, i) => ({ ...l, joined: joined[i]! }));
 }
 
 let draftKeys = 0;
@@ -173,7 +184,8 @@ export function Today({ on: opened }: { on?: string } = {}) {
         if (now?.kind !== 'draft' || now.date !== on || !moved) return now;
         if (moved.kind === 'session') return moved;
         // The same Day keeps the screen's Lines; another Day keeps the Lines added by name.
-        const typed = now.lines.filter((l) => 'name' in l);
+        // Lines typed by name join no Circuit on the other Day.
+        const typed = now.lines.filter((l) => 'name' in l).map((l) => ({ ...l, joined: false }));
         return { ...moved, lines: moved.day.id === draft.day.id ? now.lines : [...moved.lines, ...typed] };
       });
     } catch (e) {
@@ -254,6 +266,7 @@ export function Today({ on: opened }: { on?: string } = {}) {
           dayLines: draft.day.lines.map((l) => l.id),
           lines: draft.lines.map((l, i) => ({
             ...('dayLineId' in l ? { day_line_id: l.dayLineId } : { name: l.name }),
+            joined: l.joined,
             sets: i === lineIndex ? [set] : [],
           })),
         });
@@ -284,17 +297,25 @@ export function Today({ on: opened }: { on?: string } = {}) {
     },
     addLine(name) {
       if (logging?.kind === 'draft') {
-        setLogging({ ...logging, lines: [...logging.lines, { key: `n${++draftKeys}`, name }] });
+        setLogging({ ...logging, lines: [...logging.lines, { key: `n${++draftKeys}`, name, joined: false }] });
         return Promise.resolve(true);
       }
-      return write((lines) => [...lines, { name, sets: [] }]);
+      return write((lines) => [...lines, { name, sets: [], joined: false }]);
     },
     removeLine(lineIndex) {
       if (logging?.kind === 'draft') {
-        setLogging({ ...logging, lines: logging.lines.filter((_, i) => i !== lineIndex) });
+        setLogging({ ...logging, lines: withoutLine(logging.lines, lineIndex) });
         return Promise.resolve(true);
       }
-      return write((lines) => lines.filter((_, i) => i !== lineIndex));
+      return write((lines) => withoutLine(lines, lineIndex));
+    },
+    setJoined(lineIndex, joined) {
+      if (lineIndex < 1) return Promise.resolve(false);
+      if (logging?.kind === 'draft') {
+        setLogging({ ...logging, lines: logging.lines.map((l, i) => (i === lineIndex ? { ...l, joined } : l)) });
+        return Promise.resolve(true);
+      }
+      return write((lines) => lines.map((l, i) => (i === lineIndex ? { ...l, joined } : l)));
     },
     deleteSession() {
       if (logging?.kind !== 'session') return Promise.resolve(false);
