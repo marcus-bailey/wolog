@@ -8,8 +8,9 @@ import { formatTarget } from '../targets';
 
 /**
  * A past Session, read-only (spec §4.9, §5; HST-2), opened from History: its date, Day and Routine
- * (current names), then each Line in order with its Target and its Sets as Weight × Reps, Warmups
- * marked and Notes in full. A Circuit's Lines are bracketed together. Edit opens it in the logger.
+ * (current names), then each Line in order with its Target, its Cue and its Sets as Weight × Reps,
+ * Warmups marked and Notes in full. A Circuit's Lines are bracketed together. Edit opens it in the
+ * logger.
  */
 export function SessionView() {
   const { date = '' } = useParams();
@@ -82,6 +83,7 @@ export function SessionView() {
             {places[i] === 'start' && <p className="eyebrow circuit-tag">Circuit</p>}
             <h2>{line.exercise.name}</h2>
             {line.target && <p className="quiet target">Target {formatTarget(line.target)}</p>}
+            {line.cue && <p className="cue">{line.cue}</p>}
             {line.sets.length === 0 ? (
               <p className="quiet">No Sets</p>
             ) : (

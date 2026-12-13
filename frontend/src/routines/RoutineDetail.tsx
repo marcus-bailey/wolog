@@ -5,6 +5,7 @@ import { listExercises, type Exercise } from '../exercises/api';
 import {
   addLine,
   addTurn,
+  clearCue,
   clearTarget,
   createDay,
   destroyDay,
@@ -19,6 +20,7 @@ import {
   renameDay,
   reorderLines,
   reorderTurns,
+  setCue,
   setTarget,
   type Day,
   type Line,
@@ -441,6 +443,8 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
   const [busy, setBusy] = useState(false);
   /** The Line whose Target is being edited. */
   const [targeting, setTargeting] = useState<number | null>(null);
+  /** The Line whose Cue is being edited. */
+  const [cueing, setCueing] = useState<number | null>(null);
 
   async function act(action: () => Promise<void>) {
     setBusy(true);
@@ -566,6 +570,16 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                       >
                         {line.target ? `Target ${formatTarget(line.target)}` : 'Set a Target'}
                       </button>
+                      <button
+                        type="button"
+                        className={line.cue ? 'cue-link cue' : 'cue-link'}
+                        aria-label={`${line.cue ? 'Change' : 'Add'} the Cue of ${label}`}
+                        aria-expanded={cueing === line.id}
+                        disabled={busy}
+                        onClick={() => setCueing(cueing === line.id ? null : line.id)}
+                      >
+                        {line.cue ?? 'Add a Cue'}
+                      </button>
                       {next && (
                         <button
                           type="button"
@@ -627,6 +641,26 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                           })
                         }
                         onCancel={() => setTargeting(null)}
+                      />
+                    )}
+                    {cueing === line.id && (
+                      <CueForm
+                        line={line}
+                        label={label}
+                        busy={busy}
+                        onSave={(text) =>
+                          void act(async () => {
+                            onChanged(await setCue(day.id, line.id, text));
+                            setCueing(null);
+                          })
+                        }
+                        onClear={() =>
+                          void act(async () => {
+                            onChanged(await clearCue(day.id, line.id));
+                            setCueing(null);
+                          })
+                        }
+                        onCancel={() => setCueing(null)}
                       />
                     )}
                   </li>
@@ -912,6 +946,60 @@ function TargetForm({ line, label, busy, onSave, onClear, onCancel }: TargetForm
         {t && (
           <button type="button" className="secondary danger" disabled={busy} onClick={onClear}>
             Clear Target
+          </button>
+        )}
+        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The Cue editor of a Line: how to perform it, as free text. Blank clears it. */
+function CueForm({
+  line,
+  label,
+  busy,
+  onSave,
+  onClear,
+  onCancel,
+}: {
+  line: Line;
+  label: string;
+  busy: boolean;
+  onSave: (text: string) => void;
+  onClear: () => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [text, setText] = useState(line.cue ?? '');
+  return (
+    <form
+      className="target-form"
+      aria-label={`Cue of ${label}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave(text);
+      }}
+    >
+      <label htmlFor={`${id}-cue`}>Cue</label>
+      <textarea
+        id={`${id}-cue`}
+        className="cue-text"
+        rows={3}
+        maxLength={1000}
+        value={text}
+        placeholder="How to perform it, e.g. 6–8 reps, rest 3s, 3–4 reps"
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="row actions">
+        <button type="submit" disabled={busy}>
+          Save Cue
+        </button>
+        {line.cue && (
+          <button type="button" className="secondary danger" disabled={busy} onClick={onClear}>
+            Clear Cue
           </button>
         )}
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>

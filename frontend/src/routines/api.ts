@@ -49,6 +49,8 @@ export interface Line {
   target: Target | null;
   /** In the same Circuit as the Line before it. */
   joined: boolean;
+  /** How to perform the Line, or null. */
+  cue: string | null;
 }
 
 export interface Day {
@@ -77,7 +79,13 @@ function expectLine(value: unknown): Line {
     const target = targetOf(v.target);
     if (typeof v.id === 'number' && isExercise(v.exercise) && target !== false) {
       // An older answer has no `joined`: no Circuit.
-      return { id: v.id, exercise: v.exercise, target, joined: v.joined === true };
+      return {
+        id: v.id,
+        exercise: v.exercise,
+        target,
+        joined: v.joined === true,
+        cue: typeof v.cue === 'string' ? v.cue : null,
+      };
     }
   }
   throw new Error('Unexpected answer from the API.');
@@ -170,6 +178,15 @@ export async function setTarget(
 
 export async function clearTarget(dayId: number, lineId: number): Promise<Day> {
   return expectDay(await request('DELETE', `days/${dayId}/lines/${lineId}/target`));
+}
+
+/** Sets or changes the Line's Cue; blank clears it. Refused when too long (`cue_too_long`). */
+export async function setCue(dayId: number, lineId: number, text: string): Promise<Day> {
+  return expectDay(await request('PUT', `days/${dayId}/lines/${lineId}/cue`, { text }));
+}
+
+export async function clearCue(dayId: number, lineId: number): Promise<Day> {
+  return expectDay(await request('DELETE', `days/${dayId}/lines/${lineId}/cue`));
 }
 
 /** Adds a Turn for the Day at the end of the rotation. A Day may have several. */

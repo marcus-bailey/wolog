@@ -31,6 +31,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from wolog import circuits, exercises, targets
 from wolog.circuits import CircuitColumn
+from wolog.cues import CueColumn
 from wolog.days import Day, DayLine, Turn, get_routine
 from wolog.db import MAX_ID, Base, get_session
 from wolog.exercises import Exercise, ExerciseOut
@@ -41,9 +42,9 @@ from wolog.targets import TargetColumns, TargetOut
 from wolog.today import check_today, engaged_as_seen, last_skip, latest_session_date, shown, suggestion
 
 
-class SessionLine(TargetColumns, CircuitColumn, Base):
+class SessionLine(TargetColumns, CircuitColumn, CueColumn, Base):
     """An ordered appearance of an Exercise on a Session: the Session's own, not linked to a Day Line.
-    A Line copied from the Day at the Snapshot carries that Day Line's Target and Circuit as they
+    A Line copied from the Day at the Snapshot carries that Day Line's Target, Circuit and Cue as they
     stood then."""
 
     __tablename__ = "session_line"
@@ -54,6 +55,7 @@ class SessionLine(TargetColumns, CircuitColumn, Base):
         ),
         Index("session_line_exercise", "exercise_id"),
         CheckConstraint("position > 0 or not joined", name="session_line_first_not_joined"),
+        CheckConstraint("cue <> '' and char_length(cue) <= 1000", name="session_line_cue_shape"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -166,6 +168,8 @@ class SessionLineOut(BaseModel):
     target: TargetOut | None
     joined: bool
     """In the same Circuit as the Line before it."""
+    cue: str | None
+    """How to perform the Line: its Day Line's Cue at the Snapshot, or null."""
     sets: list[SetOut]
 
 
@@ -221,6 +225,7 @@ def _session_out(db: Session, record: SessionRecord) -> SessionOut:
                 exercise=exercises.exercise_out(e),
                 target=targets.out(line),
                 joined=line.joined,
+                cue=line.cue,
                 sets=sets[line.id],
             )
             for line, e in lines
@@ -443,6 +448,7 @@ def create_session(body: SessionCreate, db: DbSession) -> SessionOut:
             source = day_lines[line.day_line_id]
             row = SessionLine(session_id=record.id, exercise_id=source.exercise_id, position=position)
             targets.copy(source, row)
+            row.cue = source.cue
         else:
             key = line.exercise_id if line.exercise_id is not None else line.name
             assert key is not None

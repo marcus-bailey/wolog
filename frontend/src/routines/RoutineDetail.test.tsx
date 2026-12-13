@@ -7,8 +7,10 @@ import { RoutinesProvider } from './RoutinesContext';
 import type { Exercise } from '../exercises/api';
 import type { Day as ApiDay, Line, Turn } from './api';
 
-/** A Day as the fake keeps it: a Line's Target and Circuit may be left out, meaning none. */
-type Day = Omit<ApiDay, 'lines'> & { lines: (Omit<Line, 'target' | 'joined'> & Partial<Pick<Line, 'target' | 'joined'>>)[] };
+/** A Day as the fake keeps it: a Line's Target, Circuit and Cue may be left out, meaning none. */
+type Day = Omit<ApiDay, 'lines'> & {
+  lines: (Omit<Line, 'target' | 'joined' | 'cue'> & Partial<Pick<Line, 'target' | 'joined' | 'cue'>>)[];
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -127,6 +129,15 @@ function fakeApi(exercises: Exercise[] = [], days: Day[] = [], rotation?: Turn[]
       state.days.push(day);
       state.rotation.push({ id: nextId++, day_id: day.id });
       return json(201, day);
+    }
+    const cued = /^days\/(\d+)\/lines\/(\d+)\/cue$/.exec(path);
+    if (cued) {
+      const day = state.days.find((d) => d.id === Number(cued[1]))!;
+      const line = day.lines.find((l) => l.id === Number(cued[2]))!;
+      const text = method === 'DELETE' ? '' : (body.text as string).trim();
+      if (text.length > 1000) return json(422, { code: 'cue_too_long', message: 'A Cue can be at most 1000 characters.' });
+      line.cue = text || null;
+      return json(200, day);
     }
     const targeted = /^days\/(\d+)\/lines\/(\d+)\/target$/.exec(path);
     if (targeted) {
@@ -838,4 +849,47 @@ it('a Line moved out of a Circuit leaves it, and a Circuit left with one Line is
     expect.objectContaining({ body: JSON.stringify({ line_ids: [20, 22, 21], joined: [false, false, false] }) }),
   );
   expect(circuitOf('Push')).toEqual(['—', '—', '—']);
+});
+
+it('sets, changes and clears a Line’s Cue', async () => {
+  const { fetch, state } = fakeApi([], [{ id: 10, name: 'Push', lines: [{ id: 20, exercise: bench }] }]);
+  renderDetail();
+  await expand('Push');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Add the Cue of Bench Press (Line 1)' }));
+  const form = within(screen.getByRole('form', { name: 'Cue of Bench Press (Line 1)' }));
+  expect(form.queryByRole('button', { name: 'Clear Cue' })).not.toBeInTheDocument();
+  await userEvent.type(form.getByLabelText('Cue'), 'Pause on the chest{Enter}then press');
+  await userEvent.click(form.getByRole('button', { name: 'Save Cue' }));
+
+  const link = await screen.findByRole('button', { name: 'Change the Cue of Bench Press (Line 1)' });
+  expect(link).toHaveTextContent('Pause on the chest then press');
+  expect(screen.queryByRole('form', { name: /^Cue of/ })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith(
+    '/wolog/api/days/10/lines/20/cue',
+    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ text: 'Pause on the chest\nthen press' }) }),
+  );
+
+  await userEvent.click(link);
+  const again = within(screen.getByRole('form', { name: 'Cue of Bench Press (Line 1)' }));
+  expect(again.getByLabelText('Cue')).toHaveValue('Pause on the chest\nthen press');
+  await userEvent.click(again.getByRole('button', { name: 'Clear Cue' }));
+  await screen.findByRole('button', { name: 'Add the Cue of Bench Press (Line 1)' });
+  expect(state.days[0]!.lines[0]!.cue).toBeNull();
+});
+
+it('a refused Cue says why and keeps the form open', async () => {
+  fakeApi([], [{ id: 10, name: 'Push', lines: [{ id: 20, exercise: bench }] }]);
+  renderDetail();
+  await expand('Push');
+  await userEvent.click(screen.getByRole('button', { name: 'Add the Cue of Bench Press (Line 1)' }));
+  const form = within(screen.getByRole('form', { name: 'Cue of Bench Press (Line 1)' }));
+  // The field stops at 1000; a longer one only arrives from elsewhere, so set it directly.
+  const field = form.getByLabelText('Cue');
+  field.removeAttribute('maxLength');
+  await userEvent.click(field);
+  await userEvent.paste('x'.repeat(1001));
+  await userEvent.click(form.getByRole('button', { name: 'Save Cue' }));
+  expect(await screen.findByText('A Cue can be at most 1000 characters.')).toBeInTheDocument();
+  expect(screen.getByRole('form', { name: 'Cue of Bench Press (Line 1)' })).toBeInTheDocument();
 });

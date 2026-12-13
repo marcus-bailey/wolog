@@ -1130,3 +1130,49 @@ it('removing a Line closes the gap in its Circuit', async () => {
   const first = JSON.parse(writes(fetch)[0]![1]!.body as string) as { lines: { joined: boolean }[] };
   expect(first.lines.map((l) => l.joined)).toEqual([false, false, true]);
 });
+
+const REST_PAUSE = 'Last set: 6–8 reps, rest 3s, 3–4 reps, rest 3s, 1–2 reps';
+
+it('a Line shows its Cue on every visit, including each round of a Circuit; extra Lines have none', async () => {
+  const routine = arms();
+  routine.cues = { Arms: [null, REST_PAUSE, null, null] };
+  fakeTodayApi([routine]);
+  const logger = await startArms();
+  const strip = within(logger.getByRole('navigation', { name: 'Lines' }));
+  const cue = () => logger.queryByRole('button', { name: /^Cue:/ });
+
+  expect(cue()).not.toBeInTheDocument();
+  await userEvent.click(strip.getByRole('button', { name: /^Pushdown/ }));
+  expect(cue()).toHaveTextContent(`Cue: ${REST_PAUSE}`);
+
+  // Round 1 goes on to Curl, which has none, then Lateral raise; round 2 comes back to Pushdown.
+  for (const line of ['Pushdown', 'Curl', 'Lateral raise']) {
+    expect(heading(logger)).toBe(line);
+    await userEvent.click(logger.getByRole('button', { name: /^Save Set/ }));
+    await waitFor(() => expect(heading(logger)).not.toBe(line));
+    if (line === 'Pushdown') expect(cue()).not.toBeInTheDocument();
+  }
+  expect(heading(logger)).toBe('Pushdown');
+  expect(cue()).toHaveTextContent(REST_PAUSE); // the Session's copy
+
+  await userEvent.click(logger.getByRole('button', { name: '+ Line' }));
+  await userEvent.type(logger.getByLabelText('Exercise'), 'Dip');
+  await userEvent.click(logger.getByRole('button', { name: 'Add' }));
+  await waitFor(() => expect(heading(logger)).toBe('Dip'));
+  expect(cue()).not.toBeInTheDocument();
+});
+
+it('a Cue is cut short until tapped, and tapping again cuts it again', async () => {
+  const routine = arms();
+  routine.cues = { Arms: ['Brace\nDrive through the floor'] };
+  fakeTodayApi([routine]);
+  const logger = await startArms();
+  const cue = logger.getByRole('button', { name: /^Cue:/ });
+  expect(cue).toHaveClass('clamped');
+  expect(cue).toHaveAttribute('aria-expanded', 'false');
+  await userEvent.click(cue);
+  expect(cue).not.toHaveClass('clamped');
+  expect(cue).toHaveAttribute('aria-expanded', 'true');
+  await userEvent.click(cue);
+  expect(cue).toHaveClass('clamped');
+});

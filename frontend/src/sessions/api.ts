@@ -23,6 +23,8 @@ export interface SessionLine {
   target: Target | null;
   /** In the same Circuit as the Line before it. */
   joined: boolean;
+  /** How to perform the Line: its Day Line's Cue at the Snapshot, or null. */
+  cue: string | null;
   sets: SavedSet[];
 }
 
@@ -81,7 +83,10 @@ function expectLine(v: unknown): SessionLine {
   if (isObject(v) && typeof v.id === 'number' && isExercise(v.exercise) && Array.isArray(v.sets) && v.sets.every(isSet)) {
     const target = targetOf(v.target);
     // An older answer has no `joined`: no Circuit.
-    if (target !== false) return { id: v.id, exercise: v.exercise, target, joined: v.joined === true, sets: v.sets };
+    if (target !== false) {
+      const cue = typeof v.cue === 'string' ? v.cue : null;
+      return { id: v.id, exercise: v.exercise, target, joined: v.joined === true, cue, sets: v.sets };
+    }
   }
   throw new Error('Unexpected answer from the API.');
 }
