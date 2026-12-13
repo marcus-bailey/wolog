@@ -25,7 +25,17 @@ const routine = (): FakeRoutine => ({
   turns: [LONG_DAY, 'Push'],
   skips: [],
   lines: { [LONG_DAY]: [LONG_EXERCISE, 'Rows', 'Face Pulls', 'Hammer Curls'], Push: ['Bench Press'] },
-  targets: { [LONG_DAY]: [{ sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' }] },
+  targets: {
+    [LONG_DAY]: [
+      {
+        steps: [
+          { sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' },
+          { sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' },
+          { sets: null, reps_min: 100, reps_max: 120, weight: '1225.5' },
+        ],
+      },
+    ],
+  },
   // Rows and Face Pulls are a Circuit, so the strip and Routine detail show one.
   circuits: { [LONG_DAY]: [false, false, true, false] },
   // A long Cue on the first Line: cut short in the logger, wrapping in Routine detail.
@@ -195,7 +205,7 @@ describe.each([320, 390])('at %ipx wide', (width) => {
             {
               id: 2,
               exercise: { id: 1, name: LONG_EXERCISE, retired: false },
-              target: { sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' },
+              target: { steps: [{ sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' }] },
               cue: `${LONG_EXERCISE}: 6–8 reps, rest 3s, 3–4 reps, rest 3s, 1–2 reps`,
               sets: [
                 { id: 3, reps: 120, weight: '1225.5', warmup: true, note: null },

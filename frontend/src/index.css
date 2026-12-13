@@ -841,3 +841,19 @@ textarea.cue-text {
   border-radius: 8px;
   resize: vertical;
 }
+
+/* Targets in steps (#60): each step of the Target form is a plain group, headed when there are several. */
+fieldset.target-step {
+  min-width: 0;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  border: 0;
+}
+.target-step .step-head {
+  align-items: center;
+  justify-content: space-between;
+}
+/* In the logger, the step the next Working Set is in. */
+.target .current-step {
+  color: var(--accent);
+}
