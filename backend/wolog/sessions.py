@@ -29,7 +29,8 @@ from pydantic import BaseModel
 from sqlalchemy import CheckConstraint, ForeignKey, Identity, Index, Numeric, UniqueConstraint, delete, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from wolog import exercises, targets
+from wolog import circuits, exercises, targets
+from wolog.circuits import CircuitColumn
 from wolog.days import Day, DayLine, Turn, get_routine
 from wolog.db import MAX_ID, Base, get_session
 from wolog.exercises import Exercise, ExerciseOut
@@ -40,9 +41,10 @@ from wolog.targets import TargetColumns, TargetOut
 from wolog.today import check_today, engaged_as_seen, last_skip, latest_session_date, shown, suggestion
 
 
-class SessionLine(TargetColumns, Base):
+class SessionLine(TargetColumns, CircuitColumn, Base):
     """An ordered appearance of an Exercise on a Session: the Session's own, not linked to a Day Line.
-    A Line copied from the Day at the Snapshot carries that Day Line's Target as it stood then."""
+    A Line copied from the Day at the Snapshot carries that Day Line's Target and Circuit as they
+    stood then."""
 
     __tablename__ = "session_line"
     __table_args__ = (
@@ -51,6 +53,7 @@ class SessionLine(TargetColumns, Base):
             "session_id", "position", name="session_line_position_key", deferrable=True, initially="DEFERRED"
         ),
         Index("session_line_exercise", "exercise_id"),
+        CheckConstraint("position > 0 or not joined", name="session_line_first_not_joined"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -97,11 +100,14 @@ class SetIn(BaseModel):
 class NewLineIn(BaseModel):
     """A Line of a new Session: the copy of one of the Day's Lines (`day_line_id`), or an extra Line of
     an Exercise, by id (`exercise_id`) or by the name typed (`name`: a live Exercise's name attaches
-    it, a new name creates it). Exactly one of the three."""
+    it, a new name creates it). Exactly one of the three. `joined` puts it in the same Circuit as the
+    Line before it; left out, a copy keeps its Day Line's Circuit where it still follows a copy of
+    another Line of that Circuit, and an extra Line is in none."""
 
     day_line_id: int | None = None
     exercise_id: int | None = None
     name: str | None = None
+    joined: bool | None = None
     sets: list[SetIn] = []
 
 
@@ -122,11 +128,14 @@ class SessionCreate(BaseModel):
 
 class LineIn(BaseModel):
     """A Line of a saved Session: `id` names one of its Lines. A new Line leaves it out and gives its
-    Exercise by `exercise_id` or by the `name` typed; new Lines come after the saved ones."""
+    Exercise by `exercise_id` or by the `name` typed; new Lines come after the saved ones. `joined`
+    puts it in the same Circuit as the Line before it; left out, a saved Line keeps its Circuit where
+    it still follows another Line of it, and a new Line is in none."""
 
     id: int | None = None
     exercise_id: int | None = None
     name: str | None = None
+    joined: bool | None = None
     sets: list[SetIn] = []
 
 
@@ -155,6 +164,8 @@ class SessionLineOut(BaseModel):
     id: int
     exercise: ExerciseOut
     target: TargetOut | None
+    joined: bool
+    """In the same Circuit as the Line before it."""
     sets: list[SetOut]
 
 
@@ -205,7 +216,13 @@ def _session_out(db: Session, record: SessionRecord) -> SessionOut:
         turn_id=record.turn_id,
         version=record.version,
         lines=[
-            SessionLineOut(id=line.id, exercise=exercises.exercise_out(e), target=targets.out(line), sets=sets[line.id])
+            SessionLineOut(
+                id=line.id,
+                exercise=exercises.exercise_out(e),
+                target=targets.out(line),
+                joined=line.joined,
+                sets=sets[line.id],
+            )
             for line, e in lines
         ],
     )
@@ -411,6 +428,11 @@ def create_session(body: SessionCreate, db: DbSession) -> SessionOut:
                 )
             used.add(line.day_line_id)
     extra = _line_exercises(db, (line.exercise_id for line in body.lines), (line.name for line in body.lines))
+    day_circuits = dict(zip(day_lines, circuits.keys(list(day_lines.values())), strict=True))
+    joined = circuits.resolve(
+        [line.joined for line in body.lines],
+        [None if line.day_line_id is None else day_circuits[line.day_line_id] for line in body.lines],
+    )
 
     db.execute(delete(Skip).where(Skip.routine_id == routine.id, Skip.date == body.date))
     record = SessionRecord(date=body.date, routine_id=routine.id, day_id=day.id, turn_id=turn_id)
@@ -425,6 +447,7 @@ def create_session(body: SessionCreate, db: DbSession) -> SessionOut:
             key = line.exercise_id if line.exercise_id is not None else line.name
             assert key is not None
             row = SessionLine(session_id=record.id, exercise_id=extra[key], position=position)
+        row.joined = joined[position]
         db.add(row)
         db.flush()
         _write_sets(db, row, line.sets, {})
@@ -518,6 +541,11 @@ def write_session(session_id: int, body: SessionWrite, db: DbSession) -> Session
         return None
     new = [line for line in body.lines if line.id is None]
     extra = _line_exercises(db, (line.exercise_id for line in new), (line.name for line in new))
+    in_order = sorted(saved_lines.values(), key=lambda line: line.position)
+    was = dict(zip((line.id for line in in_order), circuits.keys(in_order), strict=True))
+    joined = circuits.resolve(
+        [line.joined for line in body.lines], [None if line.id is None else was[line.id] for line in body.lines]
+    )
 
     for gone in set(saved_lines) - seen_lines:
         db.delete(saved_lines[gone])
@@ -525,10 +553,11 @@ def write_session(session_id: int, body: SessionWrite, db: DbSession) -> Session
         if line.id is not None:
             row = saved_lines[line.id]
             row.position = position
+            row.joined = joined[position]
         else:
             key = line.exercise_id if line.exercise_id is not None else line.name
             assert key is not None
-            row = SessionLine(session_id=record.id, exercise_id=extra[key], position=position)
+            row = SessionLine(session_id=record.id, exercise_id=extra[key], position=position, joined=joined[position])
             db.add(row)
             db.flush()
         _write_sets(db, row, line.sets, saved_sets.get(row.id, {}))

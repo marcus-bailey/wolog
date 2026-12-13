@@ -47,6 +47,8 @@ export interface Line {
   exercise: Exercise;
   /** The plan for this Line, or null. */
   target: Target | null;
+  /** In the same Circuit as the Line before it. */
+  joined: boolean;
 }
 
 export interface Day {
@@ -74,7 +76,8 @@ function expectLine(value: unknown): Line {
     const v = value as Record<string, unknown>;
     const target = targetOf(v.target);
     if (typeof v.id === 'number' && isExercise(v.exercise) && target !== false) {
-      return { id: v.id, exercise: v.exercise, target };
+      // An older answer has no `joined`: no Circuit.
+      return { id: v.id, exercise: v.exercise, target, joined: v.joined === true };
     }
   }
   throw new Error('Unexpected answer from the API.');
@@ -138,8 +141,15 @@ export async function addLine(dayId: number, exerciseName: string): Promise<Day>
 }
 
 /** Refused with `lines_changed` unless `lineIds` names every Line of the Day once. */
-export async function reorderLines(dayId: number, lineIds: number[]): Promise<Day> {
-  return expectDay(await request('PUT', `days/${dayId}/lines`, { line_ids: lineIds }));
+/**
+ * Put the Day's Lines in this order, with these Circuits: `joined[i]` puts Line i in the same Circuit
+ * as the Line before it. Left out, each Line keeps its Circuit where it still follows a Line of it.
+ * Refused if the first Line joins (`circuit_invalid`).
+ */
+export async function reorderLines(dayId: number, lineIds: number[], joined?: boolean[]): Promise<Day> {
+  return expectDay(
+    await request('PUT', `days/${dayId}/lines`, { line_ids: lineIds, ...(joined === undefined ? {} : { joined }) }),
+  );
 }
 
 export async function removeLine(dayId: number, lineId: number): Promise<Day> {

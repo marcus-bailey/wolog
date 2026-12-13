@@ -26,6 +26,8 @@ const routine = (): FakeRoutine => ({
   skips: [],
   lines: { [LONG_DAY]: [LONG_EXERCISE, 'Rows', 'Face Pulls', 'Hammer Curls'], Push: ['Bench Press'] },
   targets: { [LONG_DAY]: [{ sets: 12, reps_min: 100, reps_max: 120, weight: '1225.5' }] },
+  // Rows and Face Pulls are a Circuit, so the strip and Routine detail show one.
+  circuits: { [LONG_DAY]: [false, false, true, false] },
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -184,6 +186,12 @@ describe.each([320, 390])('at %ipx wide', (width) => {
                 { id: 3, reps: 120, weight: '1225.5', warmup: true, note: null },
                 { id: 4, reps: 12, weight: '1225.5', warmup: false, note: `${LONG_EXERCISE}${LONG_DAY} felt heavy today` },
               ],
+            },
+            {
+              id: 5,
+              exercise: { id: 2, name: LONG_EXERCISE, retired: false },
+              joined: true,
+              sets: [{ id: 6, reps: 10, weight: '20', warmup: false, note: null }],
             },
           ],
         },

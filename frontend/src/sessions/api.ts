@@ -21,6 +21,8 @@ export interface SessionLine {
   exercise: Exercise;
   /** The Day Line's Target as it stood at the Snapshot; null for none, and on extra Lines. */
   target: Target | null;
+  /** In the same Circuit as the Line before it. */
+  joined: boolean;
   sets: SavedSet[];
 }
 
@@ -38,12 +40,23 @@ export interface Session {
 
 /**
  * A Line of a new Session: one of the Day's Lines (the Snapshot), or an extra Exercise by id or by
- * the name typed (a live Exercise's name attaches it; a new name creates it).
+ * the name typed (a live Exercise's name attaches it; a new name creates it). `joined` puts it in the
+ * same Circuit as the Line before it; left out, a copy keeps its Day Line's Circuit where it still
+ * follows a copy of that Circuit's Line, and an extra Line is in none.
  */
-export type NewLine = ({ day_line_id: number } | { exercise_id: number } | { name: string }) & { sets: SetValues[] };
+export type NewLine = ({ day_line_id: number } | { exercise_id: number } | { name: string }) & {
+  sets: SetValues[];
+  joined?: boolean;
+};
 
-/** A Line of a saved Session, by id, or a new one (appended) by Exercise id or name. */
-export type LineWrite = ({ id: number } | { exercise_id: number } | { name: string }) & { sets: SetValues[] };
+/**
+ * A Line of a saved Session, by id, or a new one (appended) by Exercise id or name. `joined` as on a
+ * new Session; left out, a saved Line keeps its Circuit where it still follows a Line of it.
+ */
+export type LineWrite = ({ id: number } | { exercise_id: number } | { name: string }) & {
+  sets: SetValues[];
+  joined?: boolean;
+};
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -67,7 +80,8 @@ function isSet(v: unknown): v is SavedSet {
 function expectLine(v: unknown): SessionLine {
   if (isObject(v) && typeof v.id === 'number' && isExercise(v.exercise) && Array.isArray(v.sets) && v.sets.every(isSet)) {
     const target = targetOf(v.target);
-    if (target !== false) return { id: v.id, exercise: v.exercise, target, sets: v.sets };
+    // An older answer has no `joined`: no Circuit.
+    if (target !== false) return { id: v.id, exercise: v.exercise, target, joined: v.joined === true, sets: v.sets };
   }
   throw new Error('Unexpected answer from the API.');
 }

@@ -23,7 +23,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from wolog import exercises, names, targets
+from wolog import circuits, exercises, names, targets
+from wolog.circuits import CircuitColumn
 from wolog.db import MAX_ID, Base, get_session
 from wolog.exercises import Exercise, ExerciseOut
 from wolog.pins import cursor, next_index
@@ -45,12 +46,13 @@ class Day(Base):
     name: Mapped[str]
 
 
-class DayLine(TargetColumns, Base):
+class DayLine(TargetColumns, CircuitColumn, Base):
     __tablename__ = "day_line"
     __table_args__ = (
         CheckConstraint("position >= 0", name="day_line_position_not_negative"),
         UniqueConstraint("day_id", "position", name="day_line_position_key", deferrable=True, initially="DEFERRED"),
         Index("day_line_exercise", "exercise_id"),
+        CheckConstraint("position > 0 or not joined", name="day_line_first_not_joined"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -90,15 +92,20 @@ class LineIn(BaseModel):
 
 
 class LineOrder(BaseModel):
-    """Every Line of the Day, by id, in the new order."""
+    """Every Line of the Day, by id, in the new order, and its Circuits: `joined[i]` puts Line i in
+    the same Circuit as the Line before it. Leave `joined` out to keep each Line in its Circuit where
+    it still follows another Line of it."""
 
     line_ids: list[int]
+    joined: list[bool] | None = None
 
 
 class LineOut(BaseModel):
     id: int
     exercise: ExerciseOut
     target: TargetOut | None
+    joined: bool
+    """In the same Circuit as the Line before it."""
 
 
 class DayOut(BaseModel):
@@ -135,7 +142,10 @@ def _day_out(db: Session, day: Day) -> DayOut:
     return DayOut(
         id=day.id,
         name=day.name,
-        lines=[LineOut(id=line.id, exercise=exercises.exercise_out(e), target=targets.out(line)) for line, e in rows],
+        lines=[
+            LineOut(id=line.id, exercise=exercises.exercise_out(e), target=targets.out(line), joined=line.joined)
+            for line, e in rows
+        ],
     )
 
 
@@ -184,6 +194,15 @@ def renumber(items: Sequence[DayLine | Turn]) -> None:
     """Number Lines or Turns 0, 1, 2… in this order."""
     for position, item in enumerate(items):
         item.position = position
+
+
+def place_lines(lines: Sequence[DayLine], wanted: Sequence[bool | None], before: Sequence[DayLine]) -> None:
+    """Put the Day's Lines in this order with these Circuits (see `circuits.resolve`). `before` is
+    every Line as it was, in its old order."""
+    was = dict(zip((line.id for line in before), circuits.keys(before), strict=True))
+    for line, joined in zip(lines, circuits.resolve(wanted, [was.get(line.id) for line in lines]), strict=True):
+        line.joined = joined
+    renumber(lines)
 
 
 def append_turn(db: Session, routine: Routine, day_id: int) -> None:
@@ -260,29 +279,33 @@ def add_line(day_id: int, body: LineIn, db: DbSession) -> DayOut:
 
 @router.put("/api/days/{day_id}/lines", responses=documented(404, 409, 422))
 def reorder_lines(day_id: int, body: LineOrder, db: DbSession) -> DayOut:
-    """Put the Day's Lines in this order. It must name every Line exactly once."""
+    """Put the Day's Lines in this order, with these Circuits. It must name every Line exactly once."""
     day = _get_day(db, day_id)
-    lines = {line.id: line for line in _lines(db, day)}
-    if sorted(body.line_ids) != sorted(lines):
+    before = _lines(db, day)
+    lines = {line.id: line for line in before}
+    if sorted(body.line_ids) != sorted(lines) or (body.joined is not None and len(body.joined) != len(lines)):
         raise Refusal(
             status.HTTP_409_CONFLICT,
             "lines_changed",
             "The Day’s Lines changed since you loaded them. Reload and try again.",
         )
-    renumber([lines[i] for i in body.line_ids])
+    wanted = body.joined if body.joined is not None else [None] * len(lines)
+    place_lines([lines[i] for i in body.line_ids], wanted, before)
     db.flush()
     return _day_out(db, day)
 
 
 @router.delete("/api/days/{day_id}/lines/{line_id}", responses=documented(404, 422))
 def remove_line(day_id: int, line_id: int, db: DbSession) -> DayOut:
-    """Remove a Line from the Day. Its Exercise stays in the library; past Sessions are unchanged."""
+    """Remove a Line from the Day. Its Exercise stays in the library; past Sessions are unchanged. The
+    Lines around it keep their Circuit; a Circuit left with one Line is gone."""
     day = _get_day(db, day_id)
     lines = _lines(db, day)
     if not any(line.id == line_id for line in lines):
         raise Refusal(status.HTTP_404_NOT_FOUND, "not_found", "That Line is no longer on the Day.")
     db.execute(delete(DayLine).where(DayLine.id == line_id))
-    renumber([line for line in lines if line.id != line_id])
+    rest = [line for line in lines if line.id != line_id]
+    place_lines(rest, [None] * len(rest), lines)
     db.flush()
     return _day_out(db, day)
 

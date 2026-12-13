@@ -4,12 +4,18 @@ import { ago, shownDate } from '../dates';
 import { listExercises, type Exercise } from '../exercises/api';
 import { getRoutine, type Day } from '../routines/api';
 import { getLastTime, type LastTime, type SavedSet, type Session, type SetValues } from '../sessions/api';
+import { circuitPlaces, nextInRound, roundOf } from '../circuits';
 import { progressOf } from '../progress';
 import { formatTarget, type Target } from '../targets';
 import type { Suggestion } from './api';
 
-/** A Line on the screen before the first Set: a copy of one of the Day's Lines, or one typed by name. */
-export type DraftLine = { key: string; dayLineId: number; exercise: Exercise } | { key: string; name: string };
+/**
+ * A Line on the screen before the first Set: a copy of one of the Day's Lines, or one typed by name.
+ * `joined` puts it in the same Circuit as the Line before it.
+ */
+export type DraftLine = ({ key: string; dayLineId: number; exercise: Exercise } | { key: string; name: string }) & {
+  joined: boolean;
+};
 
 /**
  * What the logger has open: the suggested Day before its first Set (nothing saved yet; the screen's
@@ -38,6 +44,8 @@ export interface LoggerActions {
   addLine: (name: string) => Promise<boolean>;
   /** Remove a Line that has no Sets. */
   removeLine: (lineIndex: number) => Promise<boolean>;
+  /** Put Line `lineIndex` in the same Circuit as the Line before it, or take it out (`joined` false). */
+  setJoined: (lineIndex: number, joined: boolean) => Promise<boolean>;
   deleteSession: () => Promise<boolean>;
   /** Change-Day: relabel the Session to another Day of its Routine. */
   changeDay: (dayId: number) => Promise<boolean>;
@@ -52,6 +60,8 @@ interface ScreenLine {
   exercise: { id: number } | { name: string };
   /** The plan for the Line: its Day Line's, before the first Set; the Session Line's copy after. */
   target: Target | null;
+  /** In the same Circuit as the Line before it. */
+  joined: boolean;
   sets: SavedSet[];
 }
 
@@ -62,12 +72,20 @@ function screenLines(logging: Logging): ScreenLine[] {
     const targets = new Map(logging.day.lines.map((l) => [l.id, l.target]));
     return logging.lines.map((l) =>
       'name' in l
-        ? { key: l.key, name: normalised(l.name), exercise: { name: normalised(l.name) }, target: null, sets: [] }
+        ? {
+            key: l.key,
+            name: normalised(l.name),
+            exercise: { name: normalised(l.name) },
+            target: null,
+            joined: l.joined,
+            sets: [],
+          }
         : {
             key: l.key,
             name: l.exercise.name,
             exercise: { id: l.exercise.id },
             target: targets.get(l.dayLineId) ?? null,
+            joined: l.joined,
             sets: [],
           },
     );
@@ -77,8 +95,14 @@ function screenLines(logging: Logging): ScreenLine[] {
     name: l.exercise.name,
     exercise: { id: l.exercise.id },
     target: l.target,
+    joined: l.joined,
     sets: l.sets,
   }));
+}
+
+/** The Lines as the rounds of a Circuit see them. */
+function roundLines(lines: ScreenLine[]) {
+  return lines.map((l) => ({ working: l.sets.filter((s) => !s.warmup).length, sets: l.target?.sets ?? null }));
 }
 
 /**
@@ -446,6 +470,10 @@ function AddLine({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (name: strin
  * A Set chip's outline is green when it is up on Last-time and salmon when it is down (see
  * `progressOf`).
  *
+ * A Circuit's chips share an underline, and its Lines show the round. After a Working Set on one of
+ * them, the logger goes on to the next Line of the round with room (see `nextInRound`); a Warmup
+ * stays. Circuit with / Split from the next Line joins or splits them.
+ *
  * Above the inputs, the Last-time card of the Line's Exercise. Weight and Reps are prefilled per
  * §4.8 until typed over: after a save that is the Set just saved; on another Line, its own previous
  * Set or Last-time. The mark resets to Working and the Note to blank.
@@ -488,6 +516,10 @@ export function Logger({
   const progress = line ? progressOf(line.sets, last?.last_time) : [];
   const weight = typedWeight ?? prefill.weight;
   const reps = typedReps ?? prefill.reps;
+  const joined = lines.map((l) => l.joined);
+  const places = circuitPlaces(joined);
+  const round = line ? roundOf(joined, roundLines(lines), index) : null;
+  const next = lines[index + 1];
 
   // Last-time of the Line's Exercise, once per Exercise; it is strictly before this Session's date.
   useEffect(() => {
@@ -527,7 +559,15 @@ export function Logger({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (await actions.saveSet(index, values(weight, reps, warmup, note))) {
+    const saved = values(weight, reps, warmup, note);
+    if (await actions.saveSet(index, saved)) {
+      // In a Circuit, a Working Set goes on to the next Line of the round that has room.
+      const counted = roundLines(lines).map((l, i) => (i === index ? { ...l, working: l.working + 1 } : l));
+      const onward = saved.warmup ? null : nextInRound(joined, counted, index);
+      if (onward !== null) {
+        goTo(onward);
+        return;
+      }
       // The prefill is now the Set just saved.
       setWeight(null);
       setReps(null);
@@ -594,12 +634,13 @@ export function Logger({
           <button
             key={l.key}
             type="button"
-            className="chip"
+            className={places[i] ? `chip in-circuit circuit-${places[i]}` : 'chip'}
             aria-current={i === index ? 'true' : undefined}
             title={l.name}
             onClick={() => goTo(i)}
           >
             <span className="chip-name">{l.name}</span> <span className="count">{l.sets.length}</span>
+            {places[i] && <span className="visually-hidden"> (in a Circuit)</span>}
           </button>
         ))}
         <button type="button" className="chip add" aria-expanded={adding} onClick={() => setAdding(!adding)}>
@@ -613,6 +654,12 @@ export function Logger({
       ) : (
         <>
           <h3 className="exercise-name">{line.name}</h3>
+          {round && (
+            <p className="round">
+              Circuit · Round {round.round}
+              {round.of !== null && ` of ${round.of}`}
+            </p>
+          )}
           {line.target && <TargetLine target={line.target} sets={line.sets} />}
 
           <LastTimeCard key={lastKey} last={last ?? undefined} failed={last === null} on={date} today={today} />
@@ -681,6 +728,18 @@ export function Logger({
               Next Line
             </button>
           </div>
+          {next && (
+            <div className="row actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void actions.setJoined(index + 1, !next.joined)}
+              >
+                {next.joined ? `Split from ${next.name}` : `Circuit with ${next.name}`}
+              </button>
+            </div>
+          )}
           {line.sets.length === 0 && (
             <div className="row actions">
               <button

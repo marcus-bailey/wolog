@@ -195,3 +195,22 @@ it('a History link with a date that does not exist goes back to the list', async
   expect(await screen.findByRole('list', { name: 'Sessions and Skips' })).toBeInTheDocument();
 });
 
+
+it('a past Session brackets the Lines of each Circuit', async () => {
+  const pull = session(10, daysAgo(3), { id: 1, name: 'PPL' }, { id: 101, name: 'Pull' });
+  const line = (id: number, name: string, joined: boolean) => ({
+    id,
+    exercise: { id, name, retired: false },
+    joined,
+    sets: [{ id: id + 100, reps: 10, weight: '20', warmup: false, note: null }],
+  });
+  pull.lines = [line(11, 'Rows', false), line(12, 'Curls', false), line(13, 'Pushdowns', true)];
+  fakeTodayApi([ppl()], [pull]);
+  renderHistory();
+  await userEvent.click(await screen.findByRole('link', { name: /Pull/ }));
+
+  const lines = within(await screen.findByRole('list', { name: 'Lines' }));
+  const items = lines.getAllByRole('listitem').filter((li) => li.parentElement?.getAttribute('aria-label') === 'Lines');
+  expect(items.map((li) => li.className)).toEqual(['', 'in-circuit circuit-start', 'in-circuit circuit-end']);
+  expect(items[1]).toHaveTextContent(/^Circuit/);
+});

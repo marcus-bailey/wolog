@@ -7,8 +7,8 @@ import { RoutinesProvider } from './RoutinesContext';
 import type { Exercise } from '../exercises/api';
 import type { Day as ApiDay, Line, Turn } from './api';
 
-/** A Day as the fake keeps it: a Line's Target may be left out, meaning none. */
-type Day = Omit<ApiDay, 'lines'> & { lines: (Omit<Line, 'target'> & Partial<Pick<Line, 'target'>>)[] };
+/** A Day as the fake keeps it: a Line's Target and Circuit may be left out, meaning none. */
+type Day = Omit<ApiDay, 'lines'> & { lines: (Omit<Line, 'target' | 'joined'> & Partial<Pick<Line, 'target' | 'joined'>>)[] };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -160,7 +160,8 @@ function fakeApi(exercises: Exercise[] = [], days: Day[] = [], rotation?: Turn[]
     }
     if (method === 'PUT') {
       const ids = body.line_ids as number[];
-      day.lines = ids.map((id) => day.lines.find((l) => l.id === id)!);
+      const joined = body.joined as boolean[] | undefined;
+      day.lines = ids.map((id, i) => ({ ...day.lines.find((l) => l.id === id)!, ...(joined ? { joined: joined[i] } : {}) }));
       return json(200, day);
     }
     if (method === 'DELETE') {
@@ -315,14 +316,14 @@ it('reorders Lines with ↑ / ↓ and removes them with ✕', async () => {
   expect(lineNames('Push')).toEqual(['Fly', 'Bench Press', 'Bench Press']);
   expect(fetch).toHaveBeenLastCalledWith(
     '/wolog/api/days/10/lines',
-    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ line_ids: [21, 20, 22] }) }),
+    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ line_ids: [21, 20, 22], joined: [false, false, false] }) }),
   );
 
   await userEvent.click(screen.getByRole('button', { name: 'Move Fly (Line 1) down' }));
   await screen.findByRole('button', { name: 'Move Fly (Line 2) down' });
   expect(fetch).toHaveBeenLastCalledWith(
     '/wolog/api/days/10/lines',
-    expect.objectContaining({ body: JSON.stringify({ line_ids: [20, 21, 22] }) }),
+    expect.objectContaining({ body: JSON.stringify({ line_ids: [20, 21, 22], joined: [false, false, false] }) }),
   );
 
   await userEvent.click(screen.getByRole('button', { name: 'Remove Bench Press (Line 3)' }));
@@ -731,3 +732,110 @@ it('a Target needs Reps, and a refused Target says why and stays open', async ()
   expect(screen.getByRole('form', { name: 'Target of Bench Press (Line 1)' })).toBeInTheDocument();
 });
 
+
+/** Which Lines of the Day are bracketed in a Circuit, by name. */
+function circuitOf(dayName: string) {
+  return within(screen.getByRole('list', { name: `Lines of ${dayName}` }))
+    .getAllByRole('listitem')
+    .map((li) => (li.classList.contains('in-circuit') ? li.querySelector('.name')?.textContent : '—'));
+}
+
+it('joins Lines in a Circuit and splits them, from the Line before', async () => {
+  const { fetch, state } = fakeApi(
+    [],
+    [
+      {
+        id: 10,
+        name: 'Push',
+        lines: [
+          { id: 20, exercise: bench },
+          { id: 21, exercise: fly },
+          { id: 22, exercise: bench },
+        ],
+      },
+    ],
+  );
+  renderDetail();
+  await expand('Push');
+  expect(circuitOf('Push')).toEqual(['—', '—', '—']);
+  // The last Line has no next Line to join.
+  expect(screen.queryByRole('button', { name: /^Join Bench Press \(Line 3\)/ })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Join Fly (Line 2) and Bench Press (Line 3) in a Circuit' }));
+  await screen.findByRole('button', { name: 'Split Fly (Line 2) from Bench Press (Line 3)' });
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/wolog/api/days/10/lines',
+    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ line_ids: [20, 21, 22], joined: [false, false, true] }) }),
+  );
+  expect(circuitOf('Push')).toEqual(['—', 'Fly', 'Bench Press']);
+  expect(screen.getByText('Circuit')).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Join Bench Press (Line 1) and Fly (Line 2) in a Circuit' }));
+  await screen.findByRole('button', { name: 'Split Bench Press (Line 1) from Fly (Line 2)' });
+  expect(state.days[0]!.lines.map((l) => l.joined)).toEqual([false, true, true]);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Split Fly (Line 2) from Bench Press (Line 3)' }));
+  await screen.findByRole('button', { name: 'Join Fly (Line 2) and Bench Press (Line 3) in a Circuit' });
+  expect(circuitOf('Push')).toEqual(['Bench Press', 'Fly', '—']);
+});
+
+it('a Line moved inside a Circuit joins it, and one moving within it stays', async () => {
+  const { fetch } = fakeApi(
+    [],
+    [
+      {
+        id: 10,
+        name: 'Push',
+        lines: [
+          { id: 20, exercise: bench, joined: false },
+          { id: 21, exercise: fly, joined: true },
+          { id: 22, exercise: bench, joined: false },
+        ],
+      },
+    ],
+  );
+  renderDetail();
+  await expand('Push');
+  expect(circuitOf('Push')).toEqual(['Bench Press', 'Fly', '—']);
+
+  // The last Bench Press moves up between the two: it joins.
+  await userEvent.click(screen.getByRole('button', { name: 'Move Bench Press (Line 3) up' }));
+  await screen.findByRole('button', { name: 'Move Fly (Line 3) up' });
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/wolog/api/days/10/lines',
+    expect.objectContaining({ body: JSON.stringify({ line_ids: [20, 22, 21], joined: [false, true, true] }) }),
+  );
+  expect(circuitOf('Push')).toEqual(['Bench Press', 'Bench Press', 'Fly']);
+
+  // Fly moves up within the Circuit and stays in it.
+  await userEvent.click(screen.getByRole('button', { name: 'Move Fly (Line 3) up' }));
+  await screen.findByRole('button', { name: 'Move Fly (Line 2) up' });
+  expect(circuitOf('Push')).toEqual(['Bench Press', 'Fly', 'Bench Press']);
+});
+
+it('a Line moved out of a Circuit leaves it, and a Circuit left with one Line is gone', async () => {
+  const { fetch } = fakeApi(
+    [],
+    [
+      {
+        id: 10,
+        name: 'Push',
+        lines: [
+          { id: 20, exercise: bench, joined: false },
+          { id: 21, exercise: fly, joined: true },
+          { id: 22, exercise: bench, joined: false },
+        ],
+      },
+    ],
+  );
+  renderDetail();
+  await expand('Push');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Move Fly (Line 2) down' }));
+  await screen.findByRole('button', { name: 'Move Fly (Line 3) up' });
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/wolog/api/days/10/lines',
+    expect.objectContaining({ body: JSON.stringify({ line_ids: [20, 22, 21], joined: [false, false, false] }) }),
+  );
+  expect(circuitOf('Push')).toEqual(['—', '—', '—']);
+});

@@ -37,8 +37,12 @@ A dated record of work performed against a Day of one Routine, as ordered Lines 
 _Avoid_: Workout, log (as the name of the dated record), timestamp (as the date)
 
 **Line**:
-An ordered appearance of an Exercise on a Day or on a Session. The same Exercise may appear as more than one Line. Sets belong to a Session Line.
+An ordered appearance of an Exercise on a Day or on a Session. The same Exercise may appear as more than one Line. Sets belong to a Session Line. A Line may be in a Circuit with the Lines next to it.
 _Avoid_: slot (as the Exercise appearance), appearance, position, item
+
+**Circuit**:
+A run of two or more adjacent Lines, on a Day or a Session, done in rounds: one Set of each in turn without resting, then rest, then the next round. A Line is in at most one Circuit. A Day's Circuits are copied with the Snapshot. A Circuit is an arrangement of Lines; it changes nothing a Set records, and nothing enforces its order.
+_Avoid_: superset, giant set, group, block (as the name of the run)
 
 **Target**:
 An optional plan on a Line for all its Sets: how many Sets, how many Reps (one number or a range), and optionally what Weight. A Day Line's Target is copied onto the Session Line with the Snapshot. A Target is a plan, not a record; nothing checks Sets against it.
@@ -77,5 +81,5 @@ The Sets of an Exercise from the most recent earlier Session that has any, acros
 _Avoid_: previous workout, PR, best (as last-time)
 
 **Snapshot**:
-The copy of a Day's Lines, with their Targets, taken when the first Set of a Session is saved. After that the Session has one list of Lines; later Day edits do not change it. Snapshot is that copy-on-create, not a second stored planned list.
+The copy of a Day's Lines, with their Targets and Circuits, taken when the first Set of a Session is saved. After that the Session has one list of Lines; later Day edits do not change it. Snapshot is that copy-on-create, not a second stored planned list.
 _Avoid_: Template, live link

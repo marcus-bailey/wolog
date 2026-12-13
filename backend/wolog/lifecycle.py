@@ -45,7 +45,7 @@ class DayCopyIn(BaseModel):
 
 
 def _copy_day(db: Session, source: Day, routine_id: int, name: str) -> Day:
-    """A new Day in the Routine with new Lines on the same Exercises and Targets, in order. No Turn.
+    """A new Day in the Routine with new Lines on the same Exercises, Targets and Circuits, in order. No Turn.
 
     A Line of a Retired Exercise is copied too: the copy has the same Exercises (spec §4.3), and such
     a Line stays on its Day. Only a Line added by name can't pick a Retired Exercise."""
@@ -54,7 +54,7 @@ def _copy_day(db: Session, source: Day, routine_id: int, name: str) -> Day:
     db.flush()
     lines = db.scalars(select(DayLine).where(DayLine.day_id == source.id).order_by(DayLine.position))
     for i, line in enumerate(lines):
-        new = DayLine(day_id=copy.id, exercise_id=line.exercise_id, position=i)
+        new = DayLine(day_id=copy.id, exercise_id=line.exercise_id, position=i, joined=line.joined)
         targets.copy(line, new)
         db.add(new)
     db.flush()

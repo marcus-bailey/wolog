@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { circuitKeys, keepCircuits } from '../circuits';
 import type { Target } from '../targets';
 
 function json(status: number, body: unknown) {
@@ -16,6 +17,8 @@ export interface FakeRoutine {
   lines?: Record<string, string[]>;
   /** Each Day's Lines' Targets, by Day name, in the order of its Lines; missing means none. */
   targets?: Record<string, (Target | null)[]>;
+  /** Each Day's Lines' `joined` (in the same Circuit as the Line before), by Day name; missing means none. */
+  circuits?: Record<string, boolean[]>;
   /** Days of the Routine with no Turn; their ids are 100 × Routine id + 50 + index. */
   offRotation?: string[];
 }
@@ -39,6 +42,7 @@ interface FakeSession {
     id: number;
     exercise: { id: number; name: string; retired: boolean };
     target?: Target | null;
+    joined?: boolean;
     sets: FakeSet[];
   }[];
 }
@@ -76,6 +80,7 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
       id: dayId * 10 + j,
       exercise: exercise(name),
       target: routine.targets?.[day.name]?.[j] ?? null,
+      joined: routine.circuits?.[day.name]?.[j] ?? false,
     }));
   };
   const dayLines = (r: FakeRoutine, i: number) => linesOf(turnId(r, i));
@@ -220,7 +225,13 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
       }
       const index = picked % 100;
       const lines = dayLines(r, index);
-      const given = body.lines as { day_line_id?: number; name?: string; sets: Omit<FakeSet, 'id'>[] }[];
+      const given = body.lines as { day_line_id?: number; name?: string; joined?: boolean; sets: Omit<FakeSet, 'id'>[] }[];
+      // As the API: `joined` as given, else a copy keeps its Day Line's Circuit where it still follows one of it.
+      const dayKeys = circuitKeys(lines.map((l) => l.joined));
+      const kept = given.map((l) => {
+        const at = lines.findIndex((dl) => dl.id === l.day_line_id);
+        return at < 0 ? null : dayKeys[at]!;
+      });
       const bad = given.find((l) => l.name !== undefined && exercise(l.name).retired);
       if (bad) return retiredRefusal(exercise(bad.name!).name);
       const session: FakeSession = {
@@ -230,12 +241,13 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
         day: { id: turnId(r, index), name: r.turns[index]! },
         turn_id: turnId(r, index),
         version: 1,
-        lines: given.map((l) => {
+        lines: given.map((l, i) => {
           const from = lines.find((dl) => dl.id === l.day_line_id);
           return {
             id: nextId++,
             exercise: l.name !== undefined ? exercise(l.name) : from!.exercise,
             target: from?.target ?? null,
+            joined: l.joined ?? (i > 0 && kept[i] !== null && kept[i] === kept[i - 1]),
             sets: withIds(l.sets),
           };
         }),
@@ -255,7 +267,12 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
       if (body.version !== session.version) {
         return json(409, { code: 'session_changed', message: 'This Session changed since you loaded it. Reload and try again.' });
       }
-      const given = body.lines as { id?: number; name?: string; sets: (Omit<FakeSet, 'id'> & { id?: number })[] }[];
+      const given = body.lines as {
+        id?: number;
+        name?: string;
+        joined?: boolean;
+        sets: (Omit<FakeSet, 'id'> & { id?: number })[];
+      }[];
       const bad = given.find((l) => l.name !== undefined && exercise(l.name).retired);
       if (bad) return retiredRefusal(exercise(bad.name!).name);
       if (!given.some((l) => l.sets.length > 0)) {
@@ -267,10 +284,14 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
         session.day = day;
         session.turn_id = day.id % 100 < 50 ? day.id : null;
       }
-      session.lines = given.map((l) =>
+      const kept = keepCircuits(
+        session.lines.map((l) => l.joined ?? false),
+        given.map((l) => (l.id === undefined ? null : session.lines.findIndex((x) => x.id === l.id))),
+      );
+      session.lines = given.map((l, i) =>
         l.id !== undefined
-          ? { ...session.lines.find((x) => x.id === l.id)!, sets: withIds(l.sets) }
-          : { id: nextId++, exercise: exercise(l.name!), sets: withIds(l.sets) },
+          ? { ...session.lines.find((x) => x.id === l.id)!, joined: l.joined ?? kept[i]!, sets: withIds(l.sets) }
+          : { id: nextId++, exercise: exercise(l.name!), joined: l.joined ?? false, sets: withIds(l.sets) },
       );
       session.version += 1;
       return json(200, session);
