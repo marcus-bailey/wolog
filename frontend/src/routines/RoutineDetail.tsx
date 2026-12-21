@@ -7,6 +7,7 @@ import {
   addTurn,
   clearCue,
   clearTarget,
+  copyFrom,
   createDay,
   destroyDay,
   destroyRoutine,
@@ -109,6 +110,7 @@ function RoutineScreen({ routineId }: { routineId: number }) {
               routine={detail}
               onRotation={detail.rotation.some((t) => t.day_id === day.id)}
               picks={picks}
+              routineDays={inRotationOrder(detail)}
               onChanged={dayChanged}
               onRotationChanged={setDetail}
               onStale={reload}
@@ -423,13 +425,15 @@ interface DayProps {
   /** Whether the Day has at least one Turn. */
   onRotation: boolean;
   picks: Exercise[];
+  /** Every Day of the Routine, in rotation order: where a Line can copy its Target and Cue from. */
+  routineDays: Day[];
   onChanged: (day: Day) => void;
   onRotationChanged: (detail: Detail) => void;
   /** The Day changed elsewhere: reload the Routine. */
   onStale: () => Promise<void>;
 }
 
-function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged, onStale }: DayProps) {
+function DayItem({ day, routine, onRotation, picks, routineDays, onChanged, onRotationChanged, onStale }: DayProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'rename' | 'duplicate' | 'destroy' | null>(null);
@@ -445,6 +449,8 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
   const [targeting, setTargeting] = useState<number | null>(null);
   /** The Line whose Cue is being edited. */
   const [cueing, setCueing] = useState<number | null>(null);
+  /** The Line taking another Line's Target and Cue. */
+  const [copying, setCopying] = useState<number | null>(null);
 
   async function act(action: () => Promise<void>) {
     setBusy(true);
@@ -457,7 +463,9 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
       setError(messageOf(e));
       if (mode === 'destroy') setMode(null);
       if (e instanceof Refused && e.code === 'day_pinned') setOfferDrop(true);
-      if (e instanceof Refused && ['lines_changed', 'not_found', 'day_on_rotation'].includes(e.code)) await onStale();
+      if (e instanceof Refused && ['lines_changed', 'not_found', 'day_on_rotation', 'line_not_in_routine'].includes(e.code)) {
+        await onStale();
+      }
     } finally {
       setBusy(false);
     }
@@ -552,6 +560,7 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                 const label = `${line.exercise.name} (Line ${i + 1})`;
                 const next = day.lines[i + 1];
                 const place = places[i];
+                const sources = copySources(routineDays, line.id);
                 return (
                   <li key={line.id} className={place ? `line in-circuit circuit-${place}` : 'line'}>
                     <div className="line-main">
@@ -580,6 +589,18 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                       >
                         {line.cue ?? 'Add a Cue'}
                       </button>
+                      {sources.length > 0 && (
+                        <button
+                          type="button"
+                          className="circuit-link"
+                          aria-label={`Copy a Target and Cue onto ${label}`}
+                          aria-expanded={copying === line.id}
+                          disabled={busy}
+                          onClick={() => setCopying(copying === line.id ? null : line.id)}
+                        >
+                          Copy from…
+                        </button>
+                      )}
                       {next && (
                         <button
                           type="button"
@@ -661,6 +682,21 @@ function DayItem({ day, routine, onRotation, picks, onChanged, onRotationChanged
                           })
                         }
                         onCancel={() => setCueing(null)}
+                      />
+                    )}
+                    {copying === line.id && (
+                      <CopyFromForm
+                        line={line}
+                        label={label}
+                        sources={sources}
+                        busy={busy}
+                        onCopy={(sourceId) =>
+                          void act(async () => {
+                            onChanged(await copyFrom(day.id, line.id, sourceId));
+                            setCopying(null);
+                          })
+                        }
+                        onCancel={() => setCopying(null)}
                       />
                     )}
                   </li>
@@ -1059,6 +1095,129 @@ function CueForm({
           Cancel
         </button>
       </div>
+    </form>
+  );
+}
+
+/** The Routine's Days in rotation order (each at its first Turn), then those off the rotation. */
+function inRotationOrder(detail: Detail): Day[] {
+  const first = new Map<number, number>();
+  detail.rotation.forEach((t, i) => {
+    if (!first.has(t.day_id)) first.set(t.day_id, i);
+  });
+  const at = (d: Day) => first.get(d.id) ?? Infinity;
+  return [...detail.days].sort((a, b) => at(a) - at(b));
+}
+
+/** A Line that has a Target or a Cue to copy, with where it is. */
+interface Source {
+  line: Line;
+  /** Its place on its Day, from 1. */
+  n: number;
+}
+
+/** The Lines a Line can copy from, by Day: every other Line of the Routine with a Target or a Cue. */
+function copySources(days: Day[], lineId: number): { day: Day; lines: Source[] }[] {
+  return days
+    .map((day) => ({
+      day,
+      lines: day.lines
+        .map((line, i) => ({ line, n: i + 1 }))
+        .filter(({ line }) => line.id !== lineId && (line.target !== null || line.cue !== null)),
+    }))
+    .filter((group) => group.lines.length > 0);
+}
+
+/** The start of a Cue, on one line, for a picker. */
+function cueStart(cue: string): string {
+  const flat = cue.replace(/\s+/g, ' ');
+  return flat.length > 40 ? `${flat.slice(0, 40).trimEnd()}…` : flat;
+}
+
+function describe({ line, n }: Source): string {
+  const parts = [`${line.exercise.name} (Line ${n})`];
+  if (line.target) parts.push(formatTarget(line.target));
+  if (line.cue) parts.push(`“${cueStart(line.cue)}”`);
+  return parts.join(' · ');
+}
+
+/**
+ * "Copy from…": pick another Line of the Routine, by Day, and copy its Target and Cue onto this
+ * Line. Replacing a Target or Cue this Line already has asks first.
+ */
+function CopyFromForm({
+  line,
+  label,
+  sources,
+  busy,
+  onCopy,
+  onCancel,
+}: {
+  line: Line;
+  label: string;
+  sources: { day: Day; lines: Source[] }[];
+  busy: boolean;
+  onCopy: (sourceLineId: number) => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [picked, setPicked] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const source = sources.flatMap((g) => g.lines).find((s) => String(s.line.id) === picked);
+  const has = [line.target && 'Target', line.cue && 'Cue'].filter(Boolean).join(' and ');
+  return (
+    <form
+      className="target-form"
+      aria-label={`Copy onto ${label}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!source) return;
+        if (has && !confirming) setConfirming(true);
+        else onCopy(source.line.id);
+      }}
+    >
+      <label htmlFor={`${id}-from`}>Copy the Target and Cue of</label>
+      <select
+        id={`${id}-from`}
+        value={picked}
+        disabled={confirming}
+        onChange={(e) => setPicked(e.target.value)}
+      >
+        <option value="">Pick a Line</option>
+        {sources.map(({ day, lines }) => (
+          <optgroup key={day.id} label={day.name}>
+            {lines.map((s) => (
+              <option key={s.line.id} value={s.line.id}>
+                {describe(s)}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      {confirming && source ? (
+        <div className="confirm" role="group" aria-label={`Replace the ${has} of ${label}`}>
+          <p>
+            Replace the {has} of {label} with those of {source.line.exercise.name} (Line {source.n})?
+          </p>
+          <div className="row actions">
+            <button type="submit" disabled={busy}>
+              Replace
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>
+              Keep mine
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="row actions">
+          <button type="submit" disabled={busy || !source}>
+            Copy
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      )}
     </form>
   );
 }

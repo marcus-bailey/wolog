@@ -130,6 +130,15 @@ function fakeApi(exercises: Exercise[] = [], days: Day[] = [], rotation?: Turn[]
       state.rotation.push({ id: nextId++, day_id: day.id });
       return json(201, day);
     }
+    const copyFrom = /^days\/(\d+)\/lines\/(\d+)\/copy-from$/.exec(path);
+    if (copyFrom && method === 'PUT') {
+      const day = state.days.find((d) => d.id === Number(copyFrom[1]))!;
+      const line = day.lines.find((l) => l.id === Number(copyFrom[2]))!;
+      const source = state.days.flatMap((d) => d.lines).find((l) => l.id === body.line_id)!;
+      line.target = source.target ? structuredClone(source.target) : null;
+      line.cue = source.cue ?? null;
+      return json(200, day);
+    }
     const cued = /^days\/(\d+)\/lines\/(\d+)\/cue$/.exec(path);
     if (cued) {
       const day = state.days.find((d) => d.id === Number(cued[1]))!;
@@ -968,4 +977,115 @@ it('a step with no Reps, or a refused step, is named', async () => {
   await userEvent.type(step2.getByLabelText('to'), '6');
   await userEvent.click(form.getByRole('button', { name: 'Save Target' }));
   expect(await screen.findByText('Step 2: The most Reps can’t be fewer than the fewest, like 8–10.')).toBeInTheDocument();
+});
+
+const steps = {
+  steps: [
+    { sets: 2, reps_min: 12, reps_max: 12, weight: '30' },
+    { sets: 1, reps_min: 6, reps_max: 8, weight: '50' },
+  ],
+};
+const raise = { id: 4, name: 'Lat Raise', retired: false };
+
+/** Day 4 comes first in the rotation, though created last. */
+function copyRoutine() {
+  return fakeApi(
+    [bench, fly, raise],
+    [
+      {
+        id: 10,
+        name: 'Day 1',
+        lines: [
+          { id: 20, exercise: raise, target: steps, cue: 'Last set: rest-pause' },
+          { id: 21, exercise: bench },
+        ],
+      },
+      {
+        id: 11,
+        name: 'Day 4',
+        lines: [
+          { id: 30, exercise: fly, cue: 'Slow negatives' },
+          { id: 31, exercise: raise },
+          { id: 32, exercise: bench, target: { steps: [{ sets: 3, reps_min: 8, reps_max: 10, weight: null }] } },
+        ],
+      },
+    ],
+    [
+      { id: 1011, day_id: 11 },
+      { id: 1010, day_id: 10 },
+    ],
+  );
+}
+
+it('Copy from… offers the Routine’s other Lines with a Target or Cue, by Day in rotation order', async () => {
+  copyRoutine();
+  renderDetail();
+  await expand('Day 4');
+  await userEvent.click(screen.getByRole('button', { name: 'Copy a Target and Cue onto Lat Raise (Line 2)' }));
+  const form = within(screen.getByRole('form', { name: 'Copy onto Lat Raise (Line 2)' }));
+  const groups = form.getAllByRole('group').map((g) => [
+    g.getAttribute('label'),
+    within(g)
+      .getAllByRole('option')
+      .map((o) => o.textContent),
+  ]);
+  expect(groups).toEqual([
+    ['Day 4', ['Fly (Line 1) · “Slow negatives”', 'Bench Press (Line 3) · 3 × 8–10']],
+    ['Day 1', ['Lat Raise (Line 1) · 2 × 12 @ 30, 1 × 6–8 @ 50 · “Last set: rest-pause”']],
+  ]);
+  expect(form.getByRole('button', { name: 'Copy' })).toBeDisabled();
+});
+
+it('Copy from… is not offered when no other Line has a Target or Cue', async () => {
+  fakeApi([bench, fly], [{ id: 10, name: 'Push', lines: [{ id: 20, exercise: bench, cue: 'Tuck' }, { id: 21, exercise: fly }] }]);
+  renderDetail();
+  await expand('Push');
+  expect(screen.getByRole('button', { name: 'Copy a Target and Cue onto Fly (Line 2)' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Copy a Target and Cue onto Bench Press (Line 1)' })).not.toBeInTheDocument();
+});
+
+it('copies another Day’s Target and Cue onto a Line with neither, without asking', async () => {
+  const { fetch, state } = copyRoutine();
+  renderDetail();
+  await expand('Day 4');
+  await userEvent.click(screen.getByRole('button', { name: 'Copy a Target and Cue onto Lat Raise (Line 2)' }));
+  const form = within(screen.getByRole('form', { name: 'Copy onto Lat Raise (Line 2)' }));
+  await userEvent.selectOptions(form.getByLabelText('Copy the Target and Cue of'), '20');
+  await userEvent.click(form.getByRole('button', { name: 'Copy' }));
+
+  expect(
+    await screen.findByRole('button', { name: 'Change the Target of Lat Raise (Line 2)' }),
+  ).toHaveTextContent('Target 2 × 12 @ 30, 1 × 6–8 @ 50');
+  expect(screen.getByRole('button', { name: 'Change the Cue of Lat Raise (Line 2)' })).toHaveTextContent(
+    'Last set: rest-pause',
+  );
+  expect(screen.queryByRole('form', { name: /^Copy onto/ })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith(
+    '/wolog/api/days/11/lines/31/copy-from',
+    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ line_id: 20 }) }),
+  );
+  expect(state.days[0]!.lines[0]!.cue).toBe('Last set: rest-pause');
+});
+
+it('replacing a Target or Cue asks first, and Keep mine changes nothing', async () => {
+  const { fetch, state } = copyRoutine();
+  renderDetail();
+  await expand('Day 4');
+  await userEvent.click(screen.getByRole('button', { name: 'Copy a Target and Cue onto Bench Press (Line 3)' }));
+  const form = within(screen.getByRole('form', { name: 'Copy onto Bench Press (Line 3)' }));
+  await userEvent.selectOptions(form.getByLabelText('Copy the Target and Cue of'), '30');
+  await userEvent.click(form.getByRole('button', { name: 'Copy' }));
+
+  const confirm = within(form.getByRole('group', { name: 'Replace the Target of Bench Press (Line 3)' }));
+  expect(confirm.getByText('Replace the Target of Bench Press (Line 3) with those of Fly (Line 1)?')).toBeInTheDocument();
+  await userEvent.click(confirm.getByRole('button', { name: 'Keep mine' }));
+  expect(form.queryByRole('group', { name: /^Replace/ })).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalledWith('/wolog/api/days/11/lines/32/copy-from', expect.anything());
+
+  await userEvent.click(form.getByRole('button', { name: 'Copy' }));
+  await userEvent.click(form.getByRole('button', { name: 'Replace' }));
+  // Fly has a Cue and no Target: the Target goes, the Cue comes.
+  expect(await screen.findByRole('button', { name: 'Set the Target of Bench Press (Line 3)' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Change the Cue of Bench Press (Line 3)' })).toHaveTextContent('Slow negatives');
+  expect(state.days[1]!.lines[2]!.target).toBeNull();
 });

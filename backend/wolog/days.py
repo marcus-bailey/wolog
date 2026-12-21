@@ -1,4 +1,4 @@
-"""Days and their Lines (spec §4.3, DAY-1 create / rename, DAY-2), and the Routine detail they live in.
+"""Days and their Lines (spec §4.3, DAY-1 create / rename, DAY-2, DAY-8 copy from), and the Routine detail they live in.
 
 A Day belongs to one Routine for good, with a name unique within it. A new Day gets one Turn at the
 end of its Routine's rotation. A Day's Lines are ordered; the same Exercise may be on several, and
@@ -110,6 +110,12 @@ class LineOut(BaseModel):
     """In the same Circuit as the Line before it."""
     cue: str | None
     """How to perform the Line, or null."""
+
+
+class CopyFromIn(BaseModel):
+    """The Line, on any Day of the same Routine, whose Target and Cue to copy."""
+
+    line_id: int
 
 
 class DayOut(BaseModel):
@@ -360,5 +366,30 @@ def clear_cue(day_id: int, line_id: int, db: DbSession) -> DayOut:
     """Clear the Line's Cue."""
     day = _get_day(db, day_id)
     _line_of(db, day, line_id).cue = None
+    db.flush()
+    return _day_out(db, day)
+
+
+@router.put("/api/days/{day_id}/lines/{line_id}/copy-from", responses=documented(404, 422))
+def copy_from(day_id: int, line_id: int, body: CopyFromIn, db: DbSession) -> DayOut:
+    """Replace the Line's Target and Cue with copies of another Line's, on any Day of the same
+    Routine. What the other Line lacks, this one ends up without. No link is kept, and Sessions
+    already logged keep what they were copied with."""
+    day = _get_day(db, day_id)
+    line = _line_of(db, day, line_id)
+    source = db.get(DayLine, body.line_id) if 1 <= body.line_id <= MAX_ID else None
+    source_day = db.get(Day, source.day_id) if source is not None else None
+    if source is None or source_day is None:
+        raise Refusal(status.HTTP_404_NOT_FOUND, "not_found", "The Line to copy from no longer exists.")
+    if source_day.routine_id != day.routine_id:
+        raise Refusal(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "line_not_in_routine",
+            "You can only copy from a Line of this Routine.",
+        )
+    if source.id == line.id:
+        raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "same_line", "Pick another Line to copy from.")
+    targets.copy(source, line)
+    line.cue = source.cue
     db.flush()
     return _day_out(db, day)

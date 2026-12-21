@@ -186,6 +186,15 @@ export async function clearCue(dayId: number, lineId: number): Promise<Day> {
   return expectDay(await request('DELETE', `days/${dayId}/lines/${lineId}/cue`));
 }
 
+/**
+ * Replaces the Line's Target and Cue with copies of another Line's, on any Day of the same Routine.
+ * What the other Line lacks, this one ends up without. Refused with `line_not_in_routine` or
+ * `same_line`, and `not_found` when either Line is gone.
+ */
+export async function copyFrom(dayId: number, lineId: number, sourceLineId: number): Promise<Day> {
+  return expectDay(await request('PUT', `days/${dayId}/lines/${lineId}/copy-from`, { line_id: sourceLineId }));
+}
+
 /** Adds a Turn for the Day at the end of the rotation. A Day may have several. */
 export async function addTurn(routineId: number, dayId: number): Promise<RoutineDetail> {
   return expectDetail(await request('POST', `routines/${routineId}/turns`, { day_id: dayId }));
