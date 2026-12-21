@@ -618,21 +618,24 @@ const line = (name: string, sets: ReturnType<typeof set>[]): FakeLine => ({
   exercise: { id: seq++, name, retired: false },
   sets,
 });
-const past = (date: string, lines: FakeLine[], day = { id: 201, name: 'Full Body' }) => ({
+/** A past Session; by default on PPL's Push, the Day the tests log, so it counts as Last-time. */
+const past = (date: string, lines: FakeLine[], day = { id: 100, name: 'Push' }) => ({
   id: seq++,
   date,
-  routine: { id: 2, name: 'Upper Lower' },
+  routine: { id: 1, name: 'PPL' },
   day,
   turn_id: null,
   version: 1,
   lines,
 });
 
+const pull = { id: 101, name: 'Pull' };
+
 function card(logger: ReturnType<typeof within>) {
   return within(logger.getByRole('region', { name: 'Last time' }));
 }
 
-it('every Line shows Last-time: the latest earlier Session with a Set of its Exercise, by Line, Warmups marked', async () => {
+it('every Line shows Last-time: the latest earlier Session on its Day with a Set of its Exercise, by Line, Warmups marked', async () => {
   fakeTodayApi(
     [ppl()],
     [
@@ -657,7 +660,7 @@ it('every Line shows Last-time: the latest earlier Session with a Set of its Exe
   ]);
   expect(within(lines[0]!).getAllByRole('listitem')[0]).toHaveClass('warmup');
   // Not the Routine or Day it came from.
-  expect(logger.getByRole('region', { name: 'Last time' })).not.toHaveTextContent(/Upper|Full Body/);
+  expect(logger.getByRole('region', { name: 'Last time' })).not.toHaveTextContent(/PPL|Push/);
 
   await userEvent.click(logger.getByRole('button', { name: 'Next Line' }));
   expect(await card(logger).findByText('No earlier Sets')).toBeInTheDocument();
@@ -813,9 +816,10 @@ it('a Session on an earlier date shows Last-time from before that date', async (
   fakeTodayApi(
     [ppl()],
     [
-      past(daysAgo(6), [line('Rows', [set('80', 10)])]),
-      { ...past(daysAgo(4), [line('Rows', [set('90', 10)])]), routine: { id: 1, name: 'PPL' }, day: { id: 101, name: 'Pull' } },
-      past(daysAgo(2), [line('Rows', [set('100', 10)])]),
+      past(daysAgo(6), [line('Rows', [set('80', 10)])], pull),
+      past(daysAgo(5), [line('Rows', [set('85', 10)])]), // on Push: not this Day
+      past(daysAgo(4), [line('Rows', [set('90', 10)])], pull),
+      past(daysAgo(2), [line('Rows', [set('100', 10)])], pull),
     ],
   );
   const logger = await startPush();
@@ -825,6 +829,64 @@ it('a Session on an earlier date shows Last-time from before that date', async (
   const opened = within(screen.getByRole('region', { name: 'Logger' }));
   expect(await card(opened).findByText('80 × 10')).toBeInTheDocument();
   expect(card(opened).getByText('2 days ago')).toBeInTheDocument();
+});
+
+it('Last-time comes only from earlier Sessions on the same Day of the same Routine', async () => {
+  fakeTodayApi(
+    [ppl(), ul()],
+    [
+      past(daysAgo(5), [line('Bench Press', [set('135', 5)])]),
+      past(daysAgo(2), [line('Bench Press', [set('200', 5)]), line('Dips', [set('25', 8)])], pull),
+      { ...past(daysAgo(1), [line('Bench Press', [set('300', 5)])], { id: 200, name: 'Upper' }), routine: { id: 2, name: 'Upper Lower' } },
+    ],
+  );
+  const logger = await startPush();
+
+  // Push compares with Push, though Pull and another Routine are more recent.
+  const bench = card(logger);
+  expect(await bench.findByText('5 days ago')).toBeInTheDocument();
+  expect(bench.getByText('135 × 5')).toBeInTheDocument();
+  expect(logger.getByLabelText('Weight (lb)')).toHaveValue('135');
+  await fill(logger, '140', '5');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await logger.findByRole('button', { name: 'Save Set 2' });
+  expect(within(logger.getByRole('list', { name: 'Today’s Sets' })).getByRole('button')).toHaveClass('up');
+
+  // Dips were only ever done on Pull: nothing earlier on Push, no prefill, no outline.
+  await userEvent.click(logger.getByRole('button', { name: 'Next Line' }));
+  expect(await card(logger).findByText('No earlier Sets')).toBeInTheDocument();
+  expect(logger.getByLabelText('Weight (lb)')).toHaveValue('');
+  expect(logger.getByLabelText('Reps')).toHaveValue('');
+  await fill(logger, '25', '8');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await logger.findByRole('button', { name: 'Save Set 2' });
+  const dip = within(logger.getByRole('list', { name: 'Today’s Sets' })).getByRole('button');
+  expect([...dip.classList].filter((k) => k === 'up' || k === 'down')).toEqual([]);
+});
+
+it('after Change Day, Last-time and the outlines follow the new Day', async () => {
+  const fake = fakeTodayApi(
+    [ppl3()],
+    [
+      past(daysAgo(3), [line('Bench Press', [set('100', 5)])]),
+      past(daysAgo(2), [line('Bench Press', [set('150', 5)])], { id: 150, name: 'Arms' }),
+    ],
+  );
+  const logger = await startPush();
+  expect(await card(logger).findByText('3 days ago')).toBeInTheDocument();
+  await fill(logger, '135', '5');
+  await userEvent.click(logger.getByRole('button', { name: 'Save Set 1' }));
+  await logger.findByRole('button', { name: 'Save Set 2' });
+  expect(fake.sessions).toHaveLength(3);
+  const chip = () => within(logger.getByRole('list', { name: 'Today’s Sets' })).getByRole('button');
+  expect(chip()).toHaveClass('up');
+
+  await userEvent.click(logger.getByRole('button', { name: 'Change Day…' }));
+  await userEvent.selectOptions(logger.getByLabelText('Day'), 'Arms');
+  await userEvent.click(logger.getByRole('button', { name: 'Change' }));
+  await logger.findByRole('heading', { name: 'Arms' });
+  expect(await card(logger).findByText('2 days ago')).toBeInTheDocument();
+  expect(chip()).toHaveClass('down');
 });
 
 it('a Last-time that failed to load is asked again when the Line is opened again', async () => {

@@ -6,7 +6,7 @@ Produced by the map [Spec the Wolog workout tracker](https://github.com/marcus-b
 
 ## 1. Purpose and scope
 
-Wolog lets its owner keep several **Routines**, author an **Exercise** library, and log one **Session** of **Sets** per date. Each Session follows a **Day** suggested by the Engaged Routine's rotation. While logging, the owner sees what they did last time.
+Wolog lets its owner keep several **Routines**, author an **Exercise** library, and log one **Session** of **Sets** per date. Each Session follows a **Day** suggested by the Engaged Routine's rotation. While logging, the owner sees what they did last time on that Day.
 
 **In scope**
 
@@ -218,11 +218,12 @@ Source: [What happens when the Engaged Routine switches](https://github.com/marc
 
 ### 4.8 Last-time and prefill
 
-Source: [What last-time shows while logging](https://github.com/marcus-bailey/wolog/issues/8).
+Sources: [What last-time shows while logging](https://github.com/marcus-bailey/wolog/issues/8), [Last-time from the same Routine and Day](https://github.com/marcus-bailey/wolog/issues/64).
 
 - **Which Session:**
-  - For each Session Line, Last-time is the latest Session dated strictly before the Session being logged that has at least one Set of the same Exercise identity.
-  - Any Routine or Day counts.
+  - For each Session Line, Last-time is the latest Session on the same Day as the Session being logged (so of the same Routine), dated strictly before it, that has at least one Set of the same Exercise identity.
+  - Sessions on other Days or Routines never count. There is no fallback: a Day not yet logged with the Exercise, such as on a new Routine or a freshly duplicated Day, has nothing earlier.
+  - The Day is the Day's identity, so a rename keeps the link. Each Session counts under its Day as it is now, so after Change-Day a Session counts under its new Day, and the Session being logged compares with its new Day.
   - Sessions with no Set of that Exercise, including those with only an empty Line of it, are walked past.
   - Skips are ignored.
 - **What it shows:**
@@ -295,6 +296,7 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
 - Sits above the inputs and shows the date, how long ago, and the Sets grouped by Line with Warmups marked.
 - Notes are collapsed to a dot per Set, and the header shows a count ("· 2 Notes"). Tapping the card expands all Notes under their Sets, and tapping again collapses them. Collapsed, the card stays the same size however many Notes there are.
 - Today's Sets show a Note as a dot too; the full Note is in the edit sheet.
+- Each of today's Sets is outlined green when it is up on its counterpart in this Day's Last-time and salmon when it is down (source: [increase and decrease indicators](https://github.com/marcus-bailey/wolog/issues/54)). The Nth Working Set is compared with Last-time's Nth Working Set, and the Nth Warmup with its Nth Warmup; Weight decides when Weight and Reps differ in opposite directions. With no counterpart, or nothing earlier on this Day, there is no outline.
 
 **History.** A separate screen, per §4.9, with a read-only page per Session at `/history/<date>`. A Circuit's Lines are bracketed there as in the logger, and each Line shows its Cue.
 
@@ -448,4 +450,5 @@ Each decision on the map and where it lands in this spec:
 | [Targets: plan Sets, Reps and Weight on a Day Line](https://github.com/marcus-bailey/wolog/issues/50) | §3, §4.2, §4.3, §4.5, §4.8, §5, §6 |
 | [History opens a read-only view of a Session](https://github.com/marcus-bailey/wolog/issues/52) | §4.9, §5, §6 |
 | [Copy a Line's Target and Cue from another Line in the Routine](https://github.com/marcus-bailey/wolog/issues/65) | §4.3, §5, §6 |
+| [Last-time from the same Routine and Day, not any Day](https://github.com/marcus-bailey/wolog/issues/64) | §1, §4.8, §5 |
 | [Write the handoff spec](https://github.com/marcus-bailey/wolog/issues/9) | this document's shape |

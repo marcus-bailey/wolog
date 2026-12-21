@@ -4,11 +4,26 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.test_sessions import TODAY, Routine, a_set, days_ago, ok, on, post_state, refused, started, write
+from tests.test_sessions import (
+    TODAY,
+    Routine,
+    a_set,
+    days_ago,
+    ok,
+    on,
+    post_state,
+    refused,
+    started,
+    up_next,
+    write,
+)
 
 
 def last_time(client: TestClient, before: str | None = None, **by: Any) -> dict[str, Any]:
-    body: dict[str, Any] = ok(client.get("/api/last-time", params={"before": before or TODAY.isoformat(), **by}))
+    """Last-time on `day_id`; by default the Day Up next suggests, where `logged` puts Sessions."""
+    day = by.pop("day_id", None) or up_next(client)["suggestion"]["day_id"]
+    params = {"before": before or TODAY.isoformat(), "day_id": day, **by}
+    body: dict[str, Any] = ok(client.get("/api/last-time", params=params))
     return body
 
 
@@ -57,18 +72,88 @@ def test_sessions_with_no_set_of_the_exercise_are_walked_past(client: TestClient
     assert shown(last_time(client, exercise_id=exercise_id(client, "Squat"))) == (days_ago(6), [["200×5"]])
 
 
-def test_any_routine_or_day_counts_and_neither_is_shown(client: TestClient) -> None:
-    ppl = Routine(client, "PPL", Legs=["Squat"])
-    ppl.engage()
-    started(client, days_ago(5))
-    other = Routine(client, "Other", Full=[])
-    other.engage()
-    logged(client, days_ago(2), Squat=[a_set(3, "250")])
+def on_day(client: TestClient, routine: Routine, day: str, date: str, **lines: list[dict[str, Any]]) -> None:
+    """A Session on `date` on this Day of the Routine, with extra Lines by Exercise name."""
+    routine.engage()
+    started(
+        client,
+        date,
+        day_id=routine.day[day],
+        lines=[{"name": name, "sets": sets} for name, sets in lines.items()],
+    )
 
-    answer = last_time(client, exercise_id=exercise_id(client, "Squat"))
-    assert shown(answer) == (days_ago(2), [["250×3"]])
-    assert set(answer["last_time"]) == {"date", "lines"}
-    assert shown(last_time(client, days_ago(2), exercise_id=exercise_id(client, "Squat"))) == (days_ago(5), [["135×5"]])
+
+def test_only_earlier_sessions_on_the_same_day_count(client: TestClient) -> None:
+    naturals = Routine(client, "Naturals", **{"Day 2": [], "Day 4": []})
+    on_day(client, naturals, "Day 4", days_ago(9), Raise=[a_set(12, "15")])
+    on_day(client, naturals, "Day 2", days_ago(5), Raise=[a_set(12, "25")])
+    on_day(client, naturals, "Day 4", days_ago(4), Raise=[a_set(12, "20")])
+    on_day(client, naturals, "Day 2", days_ago(1), Raise=[a_set(12, "30")])
+    raise_ = exercise_id(client, "Raise")
+
+    # Day 2 is more recent, but Day 4 compares with Day 4.
+    day4 = last_time(client, day_id=naturals.day["Day 4"], exercise_id=raise_)
+    assert shown(day4) == (days_ago(4), [["20×12"]])
+    assert day4["prefill"] == {"reps": 12, "weight": "20"}
+    assert set(day4["last_time"]) == {"date", "lines"}
+    assert shown(last_time(client, day_id=naturals.day["Day 2"], exercise_id=raise_)) == (days_ago(1), [["30×12"]])
+    # Walking back within the Day.
+    assert shown(last_time(client, days_ago(4), day_id=naturals.day["Day 4"], exercise_id=raise_)) == (
+        days_ago(9),
+        [["15×12"]],
+    )
+
+
+def test_other_routines_do_not_count_and_a_day_not_yet_logged_has_nothing(client: TestClient) -> None:
+    other = Routine(client, "Other", Full=[])
+    on_day(client, other, "Full", days_ago(3), Raise=[a_set(10, "40")])
+    naturals = Routine(client, "Naturals", **{"Day 4": []})
+    raise_ = exercise_id(client, "Raise")
+
+    answer = last_time(client, day_id=naturals.day["Day 4"], exercise_id=raise_)
+    assert answer == {"exercise_id": raise_, "last_time": None, "prefill": None}
+    assert shown(last_time(client, day_id=other.day["Full"], exercise_id=raise_)) == (days_ago(3), [["40×10"]])
+
+
+def test_a_duplicated_day_starts_with_no_last_time(client: TestClient) -> None:
+    naturals = Routine(client, "Naturals", **{"Day 4": []})
+    on_day(client, naturals, "Day 4", days_ago(3), Raise=[a_set()])
+    copy = ok(
+        client.post(f"/api/days/{naturals.day['Day 4']}/duplicate", json={"routine_id": naturals.id, "name": "Day 5"}),
+        201,
+    )["days"][-1]["id"]
+    assert last_time(client, day_id=copy, exercise_id=exercise_id(client, "Raise"))["last_time"] is None
+
+
+def test_the_day_is_followed_through_rename_and_change_day(client: TestClient) -> None:
+    naturals = Routine(client, "Naturals", **{"Day 2": [], "Day 4": []})
+    on_day(client, naturals, "Day 2", days_ago(3), Raise=[a_set(12, "25")])
+    raise_ = exercise_id(client, "Raise")
+    day2, day4 = naturals.day["Day 2"], naturals.day["Day 4"]
+
+    ok(client.patch(f"/api/days/{day2}", json={"name": "Shoulders"}))
+    assert shown(last_time(client, day_id=day2, exercise_id=raise_)) == (days_ago(3), [["25×12"]])
+
+    # Change-Day: the earlier Session now counts under its new Day, and no longer under its old one.
+    session = on(client, days_ago(3))
+    assert session is not None
+    ok(
+        client.put(
+            f"/api/sessions/{session['id']}",
+            json={"version": session["version"], "day_id": day4, "lines": post_state(session)},
+        )
+    )
+    assert shown(last_time(client, day_id=day4, exercise_id=raise_)) == (days_ago(3), [["25×12"]])
+    assert last_time(client, day_id=day2, exercise_id=raise_)["last_time"] is None
+
+
+def test_the_day_must_be_named_and_exist(client: TestClient) -> None:
+    Routine(client, A=[]).engage()
+    logged(client, days_ago(2), Squat=[a_set()])
+    params: dict[str, str | int] = {"before": TODAY.isoformat(), "exercise_id": exercise_id(client, "Squat")}
+    refused(client.get("/api/last-time", params=params), 422, "invalid_request")
+    refused(client.get("/api/last-time", params={**params, "day_id": 999}), 404, "not_found")
+    refused(client.get("/api/last-time", params={**params, "day_id": 2**40}), 404, "not_found")
 
 
 def test_every_set_in_recorded_order_grouped_by_line_with_warmups_and_notes(client: TestClient) -> None:
@@ -185,11 +270,12 @@ def test_the_exercise_is_named_by_id_or_by_name_not_both(client: TestClient) -> 
     Routine(client, A=[]).engage()
     logged(client, days_ago(2), Squat=[a_set()])
     squat = exercise_id(client, "Squat")
+    day = up_next(client)["suggestion"]["day_id"]
 
-    params: dict[str, str | int] = {"before": TODAY.isoformat()}
+    params: dict[str, str | int] = {"before": TODAY.isoformat(), "day_id": day}
     refused(client.get("/api/last-time", params=params), 422, "invalid_request")
     both: dict[str, str | int] = {**params, "exercise_id": squat, "name": "Squat"}
     refused(client.get("/api/last-time", params=both), 422, "invalid_request")
     refused(client.get("/api/last-time", params={**params, "exercise_id": 999}), 404, "not_found")
     refused(client.get("/api/last-time", params={**params, "exercise_id": 2**40}), 404, "not_found")
-    refused(client.get("/api/last-time", params={"exercise_id": squat}), 422, "invalid_request")
+    refused(client.get("/api/last-time", params={"exercise_id": squat, "day_id": day}), 422, "invalid_request")

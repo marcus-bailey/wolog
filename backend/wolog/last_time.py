@@ -1,9 +1,12 @@
 """Last-time and the prefill source (spec §4.8; LOG-7, LOG-2).
 
-Last-time of an Exercise, for a Session being logged on a date, is the latest Session dated strictly
-before it that has at least one Set of that Exercise identity, whatever its Routine or Day. Sessions
-with no such Set (even with an empty Line of it) are walked past; Skips play no part. It is derived
-from current data on every ask, never stored, so it follows the Exercise through rename and Retire and
+Last-time of an Exercise, for a Session being logged on a Day on a date, is the latest Session on
+that same Day (so of the same Routine, as a Day belongs to one Routine for good), dated strictly
+before it, that has at least one Set of that Exercise identity. The Day is the Session's Day as it is
+now, so a Session moved by Change-Day counts under its new Day. Sessions with no such Set (even with
+an empty Line of it) are walked past; Skips play no part; Sessions on other Days never count, so a
+Day not yet logged with the Exercise has no Last-time. It is derived from current data on every ask,
+never stored, so it follows the Exercise through rename and Retire, the Day through rename, and
 changes as soon as a past Session is edited or deleted.
 
 The answer is that Session's date and every Set of the Exercise in recorded order, grouped by Line;
@@ -20,6 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from wolog import names
+from wolog.days import Day
 from wolog.db import MAX_ID, get_session
 from wolog.exercises import Exercise
 from wolog.pins import SessionRecord
@@ -72,13 +76,24 @@ def _exercise(db: Session, exercise_id: int | None, name: str | None) -> Exercis
     return db.scalar(select(Exercise).where(func.lower(Exercise.name) == func.lower(names.normalise(name))))
 
 
-def last_time(db: Session, exercise_id: int, before: dt.date) -> LastTimeSession | None:
-    """Walk back from `before` to the latest Session holding a Set of the Exercise."""
+def _day(db: Session, day_id: int) -> Day:
+    found = db.get(Day, day_id) if 1 <= day_id <= MAX_ID else None
+    if found is None:
+        raise Refusal(status.HTTP_404_NOT_FOUND, "not_found", "That Day no longer exists.")
+    return found
+
+
+def last_time(db: Session, exercise_id: int, day_id: int, before: dt.date) -> LastTimeSession | None:
+    """Walk back from `before`, through the Day's Sessions, to the latest holding a Set of the Exercise."""
     session_id = db.scalar(
         select(SessionRecord.id)
         .join(SessionLine, SessionLine.session_id == SessionRecord.id)
         .join(SessionSet, SessionSet.line_id == SessionLine.id)
-        .where(SessionLine.exercise_id == exercise_id, SessionRecord.date < before)
+        .where(
+            SessionLine.exercise_id == exercise_id,
+            SessionRecord.day_id == day_id,
+            SessionRecord.date < before,
+        )
         .order_by(SessionRecord.date.desc())
         .limit(1)
     )
@@ -108,13 +123,14 @@ def prefill(last: LastTimeSession | None) -> Prefill | None:
 
 @router.get("/api/last-time", responses=documented(404, 422))
 def get_last_time(
-    before: dt.date, db: DbSession, exercise_id: int | None = None, name: str | None = None
+    before: dt.date, day_id: int, db: DbSession, exercise_id: int | None = None, name: str | None = None
 ) -> LastTimeOut:
-    """Last-time of an Exercise for a Session being logged on `before`, and the prefill source. Name
-    the Exercise by `exercise_id`, or by `name` as typed on a Line not yet saved (a name no Exercise
-    has answers nulls)."""
+    """Last-time of an Exercise for a Session being logged on `before` on the Day `day_id`, and the
+    prefill source: only earlier Sessions on that Day count. Name the Exercise by `exercise_id`, or by
+    `name` as typed on a Line not yet saved (a name no Exercise has answers nulls)."""
     exercise = _exercise(db, exercise_id, name)
+    day = _day(db, day_id)
     if exercise is None:
         return LastTimeOut(exercise_id=None, last_time=None, prefill=None)
-    last = last_time(db, exercise.id, before)
+    last = last_time(db, exercise.id, day.id, before)
     return LastTimeOut(exercise_id=exercise.id, last_time=last, prefill=prefill(last))
