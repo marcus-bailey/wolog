@@ -151,6 +151,17 @@ def test_a_rename_colliding_within_the_routine_is_refused(client: TestClient) ->
     assert [d["name"] for d in detail(client, ppl)["days"]] == ["Pull", "Push"]
 
 
+def test_the_api_cannot_move_a_day_to_another_routine(client: TestClient) -> None:
+    # Off the rotation and pinned by nothing, so no foreign key holds it: only the API's shape does.
+    ppl, ul = routine(client, "PPL"), routine(client, "Upper Lower")
+    push = day(client, ppl, "Push")
+    assert client.post(f"/api/days/{push['id']}/drop").status_code == 200
+    res = client.patch(f"/api/days/{push['id']}", json={"name": "Push A", "routine_id": ul})
+    assert res.status_code == 200, res.json()
+    assert [(d["id"], d["name"]) for d in detail(client, ppl)["days"]] == [(push["id"], "Push A")]
+    assert detail(client, ul)["days"] == []
+
+
 def test_renaming_an_unknown_day_is_refused(client: TestClient) -> None:
     res = client.patch("/api/days/999", json={"name": "Push"})
     assert res.status_code == 404

@@ -102,10 +102,23 @@ def test_duplicate_routine_keeps_no_link_back(client: TestClient) -> None:
 
 
 def test_duplicate_routine_copies_no_sessions_or_skips_and_starts_at_the_first_turn(client: TestClient) -> None:
-    ppl = Routine(client, Push=["Bench"], Pull=["Rows"])
+    ppl = Routine(client, Push=["Bench"], Pull=["Rows"], Legs=["Squat"])
+    # A Session of Push yesterday, then a Skip of Pull today: the original's next is Legs.
+    up = ok(client.get("/api/up-next"))
+    lines = [line["id"] for line in ok(client.get(f"/api/days/{up['suggestion']['day_id']}"))["lines"]]
+    session = {
+        "date": str(TODAY - dt.timedelta(days=1)),
+        "today": str(TODAY),
+        "routine_id": ppl.id,
+        "turn_id": up["suggestion"]["turn_id"],
+        "day_lines": lines,
+        "lines": [{"day_line_id": lines[0], "sets": [{"reps": 5, "weight": "135"}]}],
+    }
+    ok(client.post("/api/sessions", json=session), 201)
     up = ok(client.get("/api/up-next"))
     skip = {"routine_id": ppl.id, "turn_id": up["suggestion"]["turn_id"], "date": str(TODAY), "today": str(TODAY)}
     ok(client.post("/api/skips", json=skip), 201)
+    assert ok(client.get("/api/up-next"))["suggestion"]["day_name"] == "Legs"
     copy = ok(duplicate_routine(client, ppl.id, "PPL 2"), 201)
     assert copy["next_turn_id"] == copy["rotation"][0]["id"]
     ok(client.post(f"/api/routines/{copy['id']}/engage"))
@@ -113,6 +126,7 @@ def test_duplicate_routine_copies_no_sessions_or_skips_and_starts_at_the_first_t
     assert up["suggestion"]["day_name"] == "Push"
     assert up["last_skip"] is None
     history = ok(client.get("/api/history"))
+    assert sorted(entry["kind"] for entry in history) == ["session", "skip"]
     assert all(entry["routine"]["id"] == ppl.id for entry in history)
 
 
