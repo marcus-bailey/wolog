@@ -108,6 +108,7 @@ Source: [How Days and Routines are authored](https://github.com/marcus-bailey/wo
   - **Which step a Set is in:** counted by Working Sets in order (Warmups don't count). Working Sets past the planned total stay in the last step.
   - There are no hit-or-miss marks and no progression rules.
 - **Cue** (source: [Cues](https://github.com/marcus-bailey/wolog/issues/59)): each Day Line may have one Cue, free text saying how to perform it ("6–8 reps, rest 3s, 3–4 reps, rest 3s, 1–2 reps"). It is trimmed with its line breaks kept; blank means none; at most 1000 characters. It can be set, changed, and cleared at any time from Routine detail; Sessions already logged keep the Cue they were copied with. A Cue is part of the plan; a Set's Note records how that Set went. There is no structured protocol (rest-pause, clusters, timers) and no formatting.
+- **Copy from** (source: [Copy a Line's Target and Cue](https://github.com/marcus-bailey/wolog/issues/65)): a Day Line can take the Target and Cue of another Line on any Day of the same Routine, both in one action. What the other Line lacks, it ends up without. Replacing a Target or Cue it already has asks first. The copy keeps no link, changes nothing else about the Line, and Sessions already logged keep what they were copied with. Lines of another Routine can't be copied from.
 - **Circuit** (source: [Circuits](https://github.com/marcus-bailey/wolog/issues/57)): a run of two or more adjacent Lines done in rounds, one Set of each in turn, then rest. A Line is in at most one Circuit; a Circuit has no name, Target or fields of its own.
   - Join a Line and the next one in a Circuit, or split them apart, from the Line before. Joining Lines that are each in a Circuit makes them one.
   - Moving a Line inside a Circuit's span joins it; moving it out leaves it; moving it within the Circuit keeps it there.
@@ -303,7 +304,7 @@ Source: [Prototype the logger and editor screens](https://github.com/marcus-bail
 - **Routine detail:**
   - **Rotation:** numbered Turns with ↑ / ↓ / ✕, the next Turn marked, and "Add a Turn for…" a Day.
   - **Days**, each expandable:
-    - its Lines with ↑ / ↓ / ✕, each with its Target (or Set a Target; **+ Step** and ✕ add and remove steps) and its Cue (or Add a Cue) to tap and edit, and **Circuit with next** or **Split from next**, plus add or create an Exercise by name; a Circuit's Lines are bracketed together and headed "Circuit"
+    - its Lines with ↑ / ↓ / ✕, each with its Target (or Set a Target; **+ Step** and ✕ add and remove steps) and its Cue (or Add a Cue) to tap and edit, **Copy from…** another Line of the Routine with a Target or Cue (picked by Day, in rotation order, asking before it replaces anything), and **Circuit with next** or **Split from next**, plus add or create an Exercise by name; a Circuit's Lines are bracketed together and headed "Circuit"
     - Drop from rotation or Put back
     - Duplicate to… a Routine
     - Destroy (refusals explain why and offer Drop)
@@ -339,6 +340,7 @@ The actor is always the owner. Acceptance criteria are the referenced requiremen
 - **DAY-5** I can set, change, and clear a Target on a Day's Line, in one or more steps (lighter Working Sets, then a heavier one). *Accept:* §4.3 Target. Past Sessions keep their copy; the logger shows it, marks the current step, and prefills from it (§4.8).
 - **DAY-6** I can group adjacent Lines of a Day into a Circuit and split it. *Accept:* §4.3 Circuit. Duplicate copies Circuits; past Sessions keep their copy.
 - **DAY-7** I can write a Cue on a Day's Line saying how to perform it, and see it every time I log that Line. *Accept:* §4.3 Cue. Duplicate copies Cues; past Sessions keep their copy.
+- **DAY-8** I can copy another Line's Target and Cue onto a Line, from any Day of the same Routine. *Accept:* §4.3 Copy from. Replacing asks first; past Sessions keep their copy.
 
 **Today (TDY)**
 
@@ -445,4 +447,5 @@ Each decision on the map and where it lands in this spec:
 | Move Wolog to the apps server (2026-11-26, following todo and groceries) | §1, §5, §6, §7, §8, §9, §10 |
 | [Targets: plan Sets, Reps and Weight on a Day Line](https://github.com/marcus-bailey/wolog/issues/50) | §3, §4.2, §4.3, §4.5, §4.8, §5, §6 |
 | [History opens a read-only view of a Session](https://github.com/marcus-bailey/wolog/issues/52) | §4.9, §5, §6 |
+| [Copy a Line's Target and Cue from another Line in the Routine](https://github.com/marcus-bailey/wolog/issues/65) | §4.3, §5, §6 |
 | [Write the handoff spec](https://github.com/marcus-bailey/wolog/issues/9) | this document's shape |

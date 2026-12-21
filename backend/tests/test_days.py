@@ -387,4 +387,5 @@ def test_the_schema_lists_only_the_refusals_each_route_can_give(client: TestClie
         ("delete", "/api/days/{day_id}/lines/{line_id}/target"): ["404", "422"],
         ("put", "/api/days/{day_id}/lines/{line_id}/cue"): ["404", "422"],
         ("delete", "/api/days/{day_id}/lines/{line_id}/cue"): ["404", "422"],
+        ("put", "/api/days/{day_id}/lines/{line_id}/copy-from"): ["404", "422"],
     }
