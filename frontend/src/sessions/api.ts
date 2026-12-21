@@ -210,10 +210,15 @@ function expectLastTime(v: unknown): LastTime {
 }
 
 /**
- * Last-time of an Exercise for a Session being logged on `before` (the latest earlier Session with a
- * Set of it, any Routine or Day). Name it by id, or by the name typed on a Line not yet saved.
+ * Last-time of an Exercise for a Session being logged on `before` on the Day `dayId`: the latest
+ * earlier Session on that same Day with a Set of it. Name it by id, or by the name typed on a Line
+ * not yet saved.
  */
-export async function getLastTime(before: string, exercise: { id: number } | { name: string }): Promise<LastTime> {
+export async function getLastTime(
+  before: string,
+  dayId: number,
+  exercise: { id: number } | { name: string },
+): Promise<LastTime> {
   const which = 'id' in exercise ? `exercise_id=${exercise.id}` : `name=${encodeURIComponent(exercise.name)}`;
-  return expectLastTime(await request('GET', `last-time?before=${before}&${which}`));
+  return expectLastTime(await request('GET', `last-time?before=${before}&day_id=${dayId}&${which}`));
 }

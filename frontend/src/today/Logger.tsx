@@ -123,6 +123,16 @@ function exerciseKey(line: ScreenLine): string {
   return 'id' in line.exercise ? `id:${line.exercise.id}` : `name:${line.exercise.name}`;
 }
 
+/** Last-time is per Day and Exercise: `7|id:3` is Exercise 3 on Day 7. */
+function lastTimeKey(dayId: number, exercise: string): string {
+  return `${dayId}|${exercise}`;
+}
+
+function splitLastTimeKey(key: string): [number, string] {
+  const bar = key.indexOf('|');
+  return [Number(key.slice(0, bar)), key.slice(bar + 1)];
+}
+
 /** The Exercise an `exerciseKey` names, as Last-time is asked for it. */
 function exerciseOfKey(key: string): { id: number } | { name: string } {
   return key.startsWith('id:') ? { id: Number(key.slice(3)) } : { name: key.slice(5) };
@@ -545,7 +555,7 @@ export function Logger({
   /** Weight and Reps as typed on this Line; null shows the prefill. */
   const [typedWeight, setWeight] = useState<string | null>(null);
   const [typedReps, setReps] = useState<string | null>(null);
-  /** Last-time by Exercise (see `exerciseKey`), for this Session's date; null if it failed to load. */
+  /** Last-time by Day and Exercise (see `lastTimeKey`), for this Session's date; null if it failed to load. */
   const [lastTimes, setLastTimes] = useState<Record<string, LastTime | null>>({});
   const [warmup, setWarmup] = useState(false);
   const [note, setNote] = useState('');
@@ -558,9 +568,10 @@ export function Logger({
   const line = lines[index];
   const routine = logging.kind === 'draft' ? logging.routine : logging.session.routine;
   const dayName = logging.kind === 'draft' ? logging.day.name : logging.session.day.name;
+  const dayId = logging.kind === 'draft' ? logging.day.id : logging.session.day.id;
   const date = logging.kind === 'draft' ? logging.date : logging.session.date;
   const editedSet = line && editing !== null ? line.sets[editing] : undefined;
-  const lastKey = line && exerciseKey(line);
+  const lastKey = line && lastTimeKey(dayId, exerciseKey(line));
   const last = lastKey === undefined ? undefined : lastTimes[lastKey];
   const prefill = prefillOf(line, last ?? undefined);
   /** Each of today's Sets on the Line, up or down on its counterpart in Last-time. */
@@ -572,18 +583,20 @@ export function Logger({
   const round = line ? roundOf(joined, roundLines(lines), index) : null;
   const next = lines[index + 1];
 
-  // Last-time of the Line's Exercise, once per Exercise; it is strictly before this Session's date.
+  // Last-time of the Line's Exercise on this Day, once per Exercise and Day (Change-Day asks again);
+  // it is strictly before this Session's date.
   useEffect(() => {
     if (lastKey === undefined || lastKey in lastTimes) return;
     let current = true;
-    getLastTime(date, exerciseOfKey(lastKey)).then(
+    const [day, exercise] = splitLastTimeKey(lastKey);
+    getLastTime(date, day, exerciseOfKey(exercise)).then(
       // Under the Exercise's id too, so a typed Line keeps its card once the first Set saves it.
       (found) =>
         current &&
         setLastTimes((all) => ({
           ...all,
           [lastKey]: found,
-          ...(found.exercise_id === null ? {} : { [`id:${found.exercise_id}`]: found }),
+          ...(found.exercise_id === null ? {} : { [lastTimeKey(day, `id:${found.exercise_id}`)]: found }),
         })),
       () => current && setLastTimes((all) => ({ ...all, [lastKey]: null })),
     );

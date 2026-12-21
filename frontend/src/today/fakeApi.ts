@@ -125,12 +125,13 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
   }
 
   /**
-   * Last-time as the API derives it: the latest Session dated before `before` with a Set of the
-   * Exercise, its Sets by Line, and the prefill source. The fake matches Exercises by name, so
+   * Last-time as the API derives it: the latest Session on Day `day_id` dated before `before` with a
+   * Set of the Exercise, its Sets by Line, and the prefill source. The fake matches Exercises by name, so
    * seeded Sessions need not share the ids it hands out.
    */
   function lastTime(q: URLSearchParams) {
     const before = q.get('before')!;
+    const day = Number(q.get('day_id'));
     const id = q.get('exercise_id');
     const typed = q.get('name');
     const known = [
@@ -143,7 +144,7 @@ export function fakeTodayApi(routines: FakeRoutine[], sessions: FakeSession[] = 
     const name = named.name;
     const same = (l: FakeSession['lines'][number]) => l.exercise.name.toLowerCase() === name.toLowerCase();
     const found = sessions
-      .filter((s) => s.date < before && s.lines.some((l) => same(l) && l.sets.length > 0))
+      .filter((s) => s.day.id === day && s.date < before && s.lines.some((l) => same(l) && l.sets.length > 0))
       .sort((a, b) => b.date.localeCompare(a.date))[0];
     const lines = found ? found.lines.filter((l) => same(l) && l.sets.length > 0).map((l) => ({ sets: l.sets })) : [];
     const sets = lines.flatMap((l) => l.sets);
